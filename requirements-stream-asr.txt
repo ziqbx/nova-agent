@@ -1,0 +1,8 @@
+# Nova · 中期档「流式识别」依赖（可选增强）
+# 安装了 → 通话走 WebSocket 流式识别（边说边出字，端点近零等待）
+# 不安装 → 自动回退到 asr.py 的整段识别（HTTP /api/asr），功能不受影响
+#
+# 安装：python -m pip install -r requirements-stream-asr.txt
+# 模型：models/sherpa-streaming-zipformer-zh-14M/（已随项目附带，约 30MB）
+sherpa-onnx>=1.13
+websockets>=12

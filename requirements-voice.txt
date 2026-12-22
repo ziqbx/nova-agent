@@ -1,0 +1,4 @@
+# Nova 语音识别依赖（可选，体积较大，约 200MB+）
+# 不装也能正常用文字对话；只有想用「麦克风语音输入」时才需要装。
+# 安装命令： python -m pip install -r requirements-voice.txt
+faster-whisper

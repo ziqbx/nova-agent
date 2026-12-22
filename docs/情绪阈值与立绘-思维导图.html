@@ -1,0 +1,174 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nova 情绪阈值与立绘 · 思维导图</title>
+<style>
+  :root{
+    --bg:#eef1f5; --card:#ffffff; --line:#c9ced6; --text:#22262c; --muted:#6b7280;
+    --c1:#1D9E75; --c2:#378ADD; --c3:#BA7517; --c4:#D4537E; --c5:#7F77DD;
+  }
+  *{box-sizing:border-box}
+  body{margin:0;background:var(--bg);color:var(--text);
+    font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB",system-ui,-apple-system,sans-serif;
+    padding:36px 44px 56px}
+  .wrap{max-width:1440px;margin:0 auto}
+  h1{font-size:23px;font-weight:600;margin:0 0 4px;letter-spacing:.3px}
+  .sub{color:var(--muted);font-size:13px;margin-bottom:30px}
+  .sub code{background:#fff;border:1px solid var(--line);border-radius:4px;padding:1px 6px;font-size:12px;color:#374151}
+
+  .stage{position:relative;display:flex;align-items:center}
+  .links{position:absolute;inset:0;width:100%;height:100%;overflow:visible;pointer-events:none}
+
+  .root{flex:0 0 196px;background:#22262c;color:#fff;border-radius:16px;padding:22px 18px;
+    text-align:center;box-shadow:0 6px 18px rgba(20,25,35,.12)}
+  .root .t{font-size:19px;font-weight:600;line-height:1.35}
+  .root .s{display:block;margin-top:8px;font-size:12px;color:#aab2be;letter-spacing:.5px}
+
+  .branches{flex:1;margin-left:78px;display:flex;flex-direction:column;gap:16px}
+
+  .branch{position:relative;background:var(--card);border:1px solid var(--line);
+    border-left:5px solid var(--c);border-radius:12px;padding:13px 18px 14px;
+    box-shadow:0 2px 8px rgba(20,25,35,.05)}
+  .head{font-size:14.5px;font-weight:600;margin-bottom:9px;display:flex;align-items:center;gap:9px}
+  .head .no{flex:0 0 auto;width:20px;height:20px;border-radius:50%;background:var(--c);color:#fff;
+    font-size:12px;font-weight:600;display:flex;align-items:center;justify-content:center}
+
+  .items{display:flex;flex-wrap:wrap;gap:7px 10px}
+  .item{display:flex;align-items:baseline;gap:7px;background:#f6f8fa;border:1px solid #e6e9ee;
+    border-radius:8px;padding:5px 11px;font-size:13px;line-height:1.4}
+  .item .lb{color:#374151}
+  .item b{font-weight:500;color:var(--c)}
+  .item .val{font-family:"Cascadia Mono",Consolas,monospace;font-size:12.5px;color:#111827;
+    background:#fff;border:1px solid #e2e6ec;border-radius:5px;padding:0 5px}
+  .item .arrow{color:#9aa2ad}
+  .note{margin-top:9px;font-size:12px;color:var(--muted);line-height:1.5}
+
+  .c1{--c:var(--c1)} .c2{--c:var(--c2)} .c3{--c:var(--c3)} .c4{--c:var(--c4)} .c5{--c:var(--c5)}
+  .foo{margin-top:34px;font-size:12px;color:var(--muted);text-align:right}
+
+  @media print{ body{background:#fff;padding:12mm} .root{box-shadow:none} .branch{box-shadow:none} }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>Nova 情绪阈值与立绘 · 思维导图</h1>
+  <div class="sub">共 5 条主干：基准值 → 四档立绘 → 语气档 → 变化机制 → 对应文件。数值已前后端对齐（<code>agent_skeleton.py</code> ↔ <code>index.html</code>）。</div>
+
+  <div class="stage" id="stage">
+    <svg class="links" id="links"></svg>
+
+    <div class="root" id="root">
+      <div class="t">Nova<br>情绪系统</div>
+      <span class="s">mood · energy · stress</span>
+    </div>
+
+    <div class="branches" id="branches">
+
+      <div class="branch c1">
+        <div class="head"><span class="no">1</span>情绪三维度 · 基准值</div>
+        <div class="items">
+          <div class="item"><span class="lb">mood 心情</span><b>基准 <span class="val">0.62</span></b></div>
+          <div class="item"><span class="lb">energy 能量</span><b>基准 <span class="val">0.65</span></b></div>
+          <div class="item"><span class="lb">stress 压力</span><b>基准 <span class="val">0.20</span></b></div>
+        </div>
+        <div class="note">每轮按系数 <span class="val">×0.85</span> 向基准回归，情绪自然会回落、不会长期漂移。</div>
+      </div>
+
+      <div class="branch c2">
+        <div class="head"><span class="no">2</span>四档立绘 · 按 mood 切图</div>
+        <div class="items">
+          <div class="item"><span class="lb">很开心</span><span class="val">≥ 0.80</span><span class="arrow">→</span><b>emotion-1.jpg</b></div>
+          <div class="item"><span class="lb">不错</span><span class="val">0.50 – 0.80</span><span class="arrow">→</span><b>emotion-2.jpg</b></div>
+          <div class="item"><span class="lb">一般</span><span class="val">0.30 – 0.50</span><span class="arrow">→</span><b>emotion-3.jpg</b></div>
+          <div class="item"><span class="lb">低落 / 很糟</span><span class="val">&lt; 0.30</span><span class="arrow">→</span><b>emotion-4.jpg</b></div>
+        </div>
+        <div class="note">基准 0.62 稳居「不错」档正中：到上下分界各留 0.12 / 0.18 安全带，日常聊天不会来回切图。</div>
+      </div>
+
+      <div class="branch c3">
+        <div class="head"><span class="no">3</span>语气档 · mood_to_tone</div>
+        <div class="items">
+          <div class="item"><span class="lb">mood ≥</span><span class="val">0.78</span><span class="lb">且 stress &lt;</span><span class="val">0.35</span><span class="arrow">→</span><b>心情很好 · 雀跃</b></div>
+          <div class="item"><span class="lb">mood ≥</span><span class="val">0.52</span><span class="lb">且 stress &lt;</span><span class="val">0.5</span><span class="arrow">→</span><b>心情不错 · 放松</b></div>
+          <div class="item"><span class="lb">stress ≥</span><span class="val">0.6</span><span class="lb">或 mood &lt;</span><span class="val">0.32</span><span class="arrow">→</span><b>情绪偏低 · 柔软</b></div>
+          <div class="item"><span class="lb">energy &lt;</span><span class="val">0.4</span><span class="arrow">→</span><b>疲惫 · 安静绵软</b></div>
+          <div class="item"><span class="lb">mood ≥</span><span class="val">0.42</span><span class="arrow">→</span><b>平稳温和</b></div>
+          <div class="item"><span class="lb">其余</span><span class="arrow">→</span><b>中性偏低 · 克制</b></div>
+        </div>
+        <div class="note">按顺序命中第一条；语气指引注入 system prompt，让情绪真正影响回复长短与用词。</div>
+      </div>
+
+      <div class="branch c4">
+        <div class="head"><span class="no">4</span>情绪变化机制 · EmotionAnalyzer</div>
+        <div class="items">
+          <div class="item"><span class="lb">正向词命中</span><span class="arrow">→</span><b>mood +0.08 / 个</b><span class="lb">（封顶 +0.20）</span></div>
+          <div class="item"><span class="lb">负向词命中</span><span class="arrow">→</span><b>mood −0.08 / 个</b><span class="lb">（封顶 −0.25）</span></div>
+          <div class="item"><span class="lb">单轮总变化</span><span class="arrow">→</span><b>钳制 ±0.30</b></div>
+          <div class="item"><span class="lb">每轮</span><span class="arrow">→</span><b>衰减 ×0.85 回归基准</b></div>
+        </div>
+        <div class="note">夸一句（+0.08）不换图；连着抱怨约 2 轮才降到「一般」，稳而不迟钝。</div>
+      </div>
+
+      <div class="branch c5">
+        <div class="head"><span class="no">5</span>对应代码与文件</div>
+        <div class="items">
+          <div class="item"><b>agent_skeleton.py</b><span class="lb">EMOTION_DEFAULT · describe_mood · mood_to_tone</span></div>
+          <div class="item"><b>index.html</b><span class="lb">EMOTION_IMAGES · moodBand · moodText</span></div>
+          <div class="item"><b>emotions/</b><span class="lb">emotion-1 ~ 4.jpg（四张立绘）</span></div>
+          <div class="item"><b>docs/修改说明.md</b><span class="lb">本次改动记录</span></div>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="foo">Nova 项目 · 情绪阈值与立绘对照 · 2026-09-27</div>
+</div>
+
+<script>
+(function(){
+  var NS = 'http://www.w3.org/2000/svg';
+  function draw(){
+    var stage = document.getElementById('stage');
+    var svg   = document.getElementById('links');
+    var root  = document.getElementById('root');
+    if(!stage || !svg || !root) return;
+    var sr = stage.getBoundingClientRect();
+    svg.setAttribute('viewBox', '0 0 ' + sr.width + ' ' + sr.height);
+    while(svg.firstChild) svg.removeChild(svg.firstChild);
+
+    var rr = root.getBoundingClientRect();
+    var x0 = rr.right - sr.left, y0 = rr.top - sr.top + rr.height/2;
+
+    var branches = document.querySelectorAll('.branch');
+    branches.forEach(function(b){
+      var r  = b.getBoundingClientRect();
+      var x1 = r.left - sr.left;
+      var y1 = r.top  - sr.top + 24;              /* 接到卡片标题行 */
+      var col = getComputedStyle(b).getPropertyValue('border-left-color').trim() || '#888';
+      var cx = (x0 + x1) / 2;
+      var d = 'M' + x0 + ' ' + y0 + ' C ' + cx + ' ' + y0 + ', ' + cx + ' ' + y1 + ', ' + x1 + ' ' + y1;
+      var p = document.createElementNS(NS, 'path');
+      p.setAttribute('d', d);
+      p.setAttribute('fill', 'none');
+      p.setAttribute('stroke', col);
+      p.setAttribute('stroke-width', '2');
+      p.setAttribute('stroke-linecap', 'round');
+      p.setAttribute('opacity', '0.85');
+      svg.appendChild(p);
+
+      var dot = document.createElementNS(NS, 'circle');
+      dot.setAttribute('cx', x1); dot.setAttribute('cy', y1); dot.setAttribute('r', '3.2');
+      dot.setAttribute('fill', col);
+      svg.appendChild(dot);
+    });
+  }
+  window.addEventListener('load', draw);
+  window.addEventListener('resize', draw);
+  if(document.readyState === 'complete') draw(); else setTimeout(draw, 60);
+})();
+</script>
+</body>
+</html>

@@ -1,0 +1,169 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<title>Nova 记忆算法 · 思维导图</title>
+<style>
+  :root{
+    --line:#c3c9d2; --text:#22262c; --muted:#6b7280;
+    --c1:#1D9E75; --c2:#378ADD; --c3:#BA7517; --c4:#D4537E;
+    --c5:#7F77DD; --c6:#D85A30; --c7:#639922; --c8:#5F5E5A;
+  }
+  *{box-sizing:border-box}
+  html,body{margin:0;padding:0}
+  body{font-family:"Microsoft YaHei","PingFang SC","Hiragino Sans GB",system-ui,sans-serif;
+    color:var(--text);background:#fff;padding:14px 20px 20px}
+  h1{font-size:20px;font-weight:600;margin:0 0 3px}
+  .sub{font-size:12px;color:var(--muted);margin-bottom:16px;line-height:1.5}
+  .sub .m{font-family:"Cascadia Mono",Consolas,monospace;font-size:11.5px;background:#f3f5f8;border:1px solid #e4e8ee;border-radius:4px;padding:0 4px}
+
+  .mm{display:flex;align-items:center}
+  .root{flex:0 0 172px;background:#22262c;color:#fff;border-radius:14px;padding:18px 14px;text-align:center}
+  .root .t{font-size:17px;font-weight:600;line-height:1.35}
+  .root .s{display:block;margin-top:7px;font-size:11px;color:#aab2be;letter-spacing:.4px}
+  .stub{flex:0 0 30px;height:2px;background:var(--line)}
+
+  .branches{flex:1}
+  .b{position:relative;padding:6px 0 6px 42px}
+  .b::before{content:"";position:absolute;left:0;top:50%;width:42px;border-top:2px solid var(--line)}
+  .b::after{content:"";position:absolute;left:0;top:0;bottom:0;border-left:2px solid var(--line)}
+  .b:first-child::after{top:50%}
+  .b:last-child::after{bottom:50%}
+
+  .card{background:#fff;border:1px solid #e2e6ec;border-left:5px solid var(--c);
+    border-radius:11px;padding:10px 15px 11px}
+  .h{font-size:13.5px;font-weight:600;display:flex;align-items:center;gap:8px;margin-bottom:6px}
+  .h .no{flex:0 0 auto;width:19px;height:19px;border-radius:50%;background:var(--c);color:#fff;
+    font-size:11.5px;font-weight:600;display:flex;align-items:center;justify-content:center}
+  .items{margin:0;padding:0;list-style:none;display:flex;flex-direction:column;gap:3px}
+  .items li{font-size:12px;line-height:1.5;color:#374151;padding-left:12px;position:relative}
+  .items li::before{content:"";position:absolute;left:0;top:7px;width:5px;height:5px;border-radius:50%;background:var(--c);opacity:.75}
+  .items li b{font-weight:600;color:var(--c)}
+  .items li .m{font-family:"Cascadia Mono",Consolas,monospace;font-size:11px;color:#111827;
+    background:#f3f5f8;border:1px solid #e4e8ee;border-radius:4px;padding:0 4px}
+  .note{margin-top:5px;font-size:11.5px;color:var(--muted);line-height:1.5}
+  .note .m{font-family:"Cascadia Mono",Consolas,monospace}
+
+  .c1{--c:var(--c1)} .c2{--c:var(--c2)} .c3{--c:var(--c3)} .c4{--c:var(--c4)}
+  .c5{--c:var(--c5)} .c6{--c:var(--c6)} .c7{--c:var(--c7)} .c8{--c:var(--c8)}
+
+  .foo{margin-top:16px;font-size:11px;color:var(--muted);text-align:right}
+
+  @page{ size: 300mm 420mm; margin: 11mm; }
+  @media print{
+    body{padding:0}
+    .card,.root{-webkit-print-color-adjust:exact;print-color-adjust:exact}
+  }
+</style>
+</head>
+<body>
+  <h1>Nova 记忆算法 · 思维导图</h1>
+  <div class="sub">来源文件 <span class="m">agent_skeleton.py</span> · 记忆子系统 = 存储 → 写入 → 冲突消解 → 遗忘 → 检索 → 上下文注入 → 压缩 → 每轮时机。</div>
+
+  <div class="mm">
+    <div class="root">
+      <div class="t">Nova<br>记忆算法</div>
+      <span class="s">agent_skeleton.py</span>
+    </div>
+    <div class="stub"></div>
+    <div class="branches">
+
+      <div class="b c1">
+        <div class="card">
+          <div class="h"><span class="no">1</span>存储结构 · SQLite</div>
+          <ul class="items">
+            <li><b>memories</b> 表 · <span class="m">id, type, content, slot_key, importance, status, superseded_by</span></li>
+            <li>辅助字段 · <span class="m">created_at, last_accessed_at, access_count, source_turn</span></li>
+            <li><b>conversations</b> 表 · 对话原文；<b>summaries</b> 表 · episodic 摘要</li>
+          </ul>
+          <div class="note">status 取值为 <span class="m">active / superseded / forgotten</span>，用状态而非物理删除来管理记忆生命周期。</div>
+        </div>
+      </div>
+
+      <div class="b c2">
+        <div class="card">
+          <div class="h"><span class="no">2</span>写入 · 两条通道</div>
+          <ul class="items">
+            <li><b>显式</b>：<span class="m">remember</span> 工具 —— 用户说「记住…」，内容直接落库（抽取器自动跳过）</li>
+            <li><b>隐式</b>：<span class="m">MemoryExtractor.extract()</span> 每轮正则抽取 7 类规则：</li>
+            <li>姓名→<span class="m">user.name</span>(0.95)｜居住地→<span class="m">user.city</span>(0.80)｜生日→<span class="m">user.birthday</span>(0.90)</li>
+            <li>偏好「喜欢」→<span class="m">preference:X</span>(0.70)｜厌恶「不喜欢/讨厌」→<span class="m">dislike:X</span>(0.70)</li>
+            <li>研究方向→<span class="m">user.research_focus</span>(0.90)｜日常习惯→<span class="m">habit:X</span>(0.60)</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="b c3">
+        <div class="card">
+          <div class="h"><span class="no">3</span>冲突消解 · Supersede</div>
+          <ul class="items">
+            <li>写入前按 <b>slot_key</b> 查 active 旧记忆 <span class="m">find_active_by_slot()</span></li>
+            <li>同槽已存在 → 先插入新记忆 → 旧记忆置 <span class="m">status='superseded'</span>、<span class="m">superseded_by=新id</span></li>
+          </ul>
+          <div class="note">效果：同一槽位只保留一条有效值（如「喜欢的饮料」可更新换代），旧记录留痕、可追溯。</div>
+        </div>
+      </div>
+
+      <div class="b c4">
+        <div class="card">
+          <div class="h"><span class="no">4</span>遗忘 · Forget</div>
+          <ul class="items">
+            <li>触发：显式词「忘掉 / 别记 / 删掉」，或 <span class="m">forget</span> 工具</li>
+            <li><span class="m">forget_by_keyword()</span>：<span class="m">content LIKE %kw%</span> 且 active → <span class="m">status='forgotten'</span></li>
+          </ul>
+          <div class="note">软删除：保留记录、不物理清除，便于审计与误删恢复。</div>
+        </div>
+      </div>
+
+      <div class="b c5">
+        <div class="card">
+          <div class="h"><span class="no">5</span>检索 · Recall（打分 Top-K）</div>
+          <ul class="items">
+            <li>取全部 active 记忆 → 对 query 分词（按空白切分）</li>
+            <li><b>score</b> = Σ 词重叠数 + slot命中×<span class="m">0.5</span> + importance×<span class="m">0.5</span> + access_count×<span class="m">0.01</span></li>
+            <li>降序排序 → 取 <b>Top-5</b> 注入上下文</li>
+            <li>命中即强化：<span class="m">access_count+1</span>、刷新 <span class="m">last_accessed_at</span></li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="b c6">
+        <div class="card">
+          <div class="h"><span class="no">6</span>上下文分层注入 · ContextBuilder</div>
+          <ul class="items">
+            <li><b>L1 System</b>：Persona 人设 + 情绪语气指引</li>
+            <li><b>L2 长期记忆</b>：recall Top-5</li>
+            <li><b>L3 摘要</b>：最近 4 条 episodic 摘要</li>
+            <li><b>L4 近期原文</b>：最近 6 条对话</li>
+          </ul>
+        </div>
+      </div>
+
+      <div class="b c7">
+        <div class="card">
+          <div class="h"><span class="no">7</span>压缩 · Summarizer</div>
+          <ul class="items">
+            <li>触发：更早的原文 ≥ <span class="m">RECENT_KEEP(6)+SUMMARY_KEEP(4)=10</span> 条</li>
+            <li><span class="m">summarize()</span> 生成摘要 → 存 <b>summaries</b> 表 → 删除更早原文</li>
+          </ul>
+          <div class="note">结构：短期保留原文 + 长期压成摘要，控制上下文长度不膨胀。</div>
+        </div>
+      </div>
+
+      <div class="b c8">
+        <div class="card">
+          <div class="h"><span class="no">8</span>触发时机（每轮 turn）</div>
+          <ul class="items">
+            <li><b>①</b> <span class="m">recall(user_input, k=5)</span> → 组装上下文（记忆先于 system 生效）</li>
+            <li><b>②</b> LLM 决策 + 工具循环</li>
+            <li><b>③</b> 状态管线：压缩 → 记忆抽取/更新/遗忘 → 情绪衰减 → 写对话原文</li>
+          </ul>
+        </div>
+      </div>
+
+    </div>
+  </div>
+
+  <div class="foo">Nova 项目 · 记忆算法思维导图 · 2026-09-27</div>
+</body>
+</html>

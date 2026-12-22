@@ -1,0 +1,8 @@
+# Nova 核心依赖（必需，体积小，安装快）
+# 装好这几个，Nova 就能正常启动、对话、用学科思考。
+fastapi
+sse-starlette
+uvicorn
+apscheduler
+openai
+numpy

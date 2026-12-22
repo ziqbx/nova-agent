@@ -1,0 +1,3588 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Nova · Persistent Role Agent · 通话版</title>
+<script>
+  /* [防御补丁 2026-09-26] 页面 JS 未就绪时按 Enter，禁止表单原生提交导致整页刷新（消息"失踪"的根源）。
+     捕获阶段先于业务代码执行；业务自己的 submit 处理器内部已有 preventDefault，不受影响。 */
+  document.addEventListener('submit', function (e) {
+    var f = e.target;
+    if (f && f.tagName === 'FORM' && f.id === 'chat-form') e.preventDefault();
+  }, true);
+</script>
+<style>
+  /* ============ 设计令牌 ============ */
+  :root {
+    --bg: #0a0d14;
+    --bg-grad-1: #0f1420;
+    --bg-grad-2: #1a1230;
+    --panel: rgba(23, 26, 33, 0.65);
+    --panel-solid: #171a21;
+    --panel-2: rgba(31, 36, 44, 0.55);
+    --border: rgba(255, 255, 255, 0.08);
+    --border-strong: rgba(255, 255, 255, 0.14);
+    --text: #e6e8ec;
+    --text-dim: #8b93a0;
+    --text-faint: #5a6270;
+    --accent: #7aa2ff;
+    --accent-2: #5cd3a7;
+    --accent-3: #c084fc;
+    --warn: #ff8a73;
+    --user: linear-gradient(135deg, #3a5a8a 0%, #4a6ba5 100%);
+    --agent: linear-gradient(135deg, rgba(29, 37, 48, 0.9) 0%, rgba(38, 48, 64, 0.9) 100%);
+    --good: #5cd3a7;
+    --bad: #ff8a73;
+    --shadow-lg: 0 20px 60px rgba(0, 0, 0, 0.5), 0 8px 24px rgba(0, 0, 0, 0.3);
+    --shadow-md: 0 8px 24px rgba(0, 0, 0, 0.35);
+    --shadow-sm: 0 2px 8px rgba(0, 0, 0, 0.25);
+  }
+  * { box-sizing: border-box; }
+  html, body {
+    margin: 0; padding: 0; height: 100%;
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    font-size: 14px;
+    background: var(--bg);
+    overflow: hidden;
+  }
+  /* 动态渐变背景 */
+  body::before {
+    content: '';
+    position: fixed; inset: 0;
+    background:
+      radial-gradient(ellipse 80% 60% at 15% 20%, rgba(122, 162, 255, 0.18), transparent 60%),
+      radial-gradient(ellipse 70% 50% at 85% 80%, rgba(192, 132, 252, 0.14), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 50% 50%, rgba(92, 211, 167, 0.08), transparent 70%),
+      linear-gradient(160deg, var(--bg-grad-1) 0%, var(--bg-grad-2) 50%, var(--bg) 100%);
+    z-index: -2;
+    animation: bgShift 20s ease-in-out infinite alternate;
+  }
+  body::after {
+    content: '';
+    position: fixed; inset: 0;
+    background-image:
+      radial-gradient(circle at 25% 30%, rgba(255,255,255,0.04) 1px, transparent 1px),
+      radial-gradient(circle at 75% 70%, rgba(255,255,255,0.03) 1px, transparent 1px);
+    background-size: 60px 60px, 80px 80px;
+    z-index: -1;
+    pointer-events: none;
+  }
+  @keyframes bgShift {
+    0%   { filter: hue-rotate(0deg);   transform: scale(1); }
+    100% { filter: hue-rotate(15deg);  transform: scale(1.05); }
+  }
+
+  body {
+    display: grid;
+    grid-template-columns: 1fr 400px;
+    height: 100vh;
+    gap: 16px;
+    padding: 16px;
+  }
+
+  /* ============ 卡片基础 ============ */
+  .card {
+    background: var(--panel);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+  }
+
+  /* ============ 左：对话列 ============ */
+  .chat-col { display: flex; flex-direction: column; min-width: 0; }
+
+  .chat-header {
+    padding: 18px 24px;
+    border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; gap: 14px;
+    background: linear-gradient(180deg, rgba(255,255,255,0.03), transparent);
+  }
+  .avatar {
+    position: relative;
+    width: 44px; height: 44px;
+    border-radius: 50%;
+    background: conic-gradient(from 0deg, var(--accent), var(--accent-3), var(--accent-2), var(--accent));
+    display: flex; align-items: center; justify-content: center;
+    animation: spin 8s linear infinite;
+  }
+  .avatar::before {
+    content: '';
+    position: absolute; inset: 3px;
+    border-radius: 50%;
+    background: var(--panel-solid);
+  }
+  .avatar span {
+    position: relative;
+    font-weight: 800;
+    font-size: 17px;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    letter-spacing: -0.5px;
+  }
+  /* 塔菲头像：填满圆圈，圆形裁剪 */
+  .avatar img {
+    position: relative;
+    width: 100%; height: 100%;
+    border-radius: 50%;
+    object-fit: cover;
+    object-position: top center; /* 对准角色头部 */
+    transition: opacity .35s ease; /* 情绪切图时淡入淡出 */
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .chat-header h1 {
+    font-size: 17px; margin: 0; font-weight: 700; letter-spacing: -0.3px;
+  }
+  .chat-header .sub {
+    font-size: 11px; color: var(--text-dim); margin-top: 2px;
+    display: flex; align-items: center; gap: 6px;
+  }
+  .chat-header .sub::before {
+    content: '';
+    width: 6px; height: 6px; border-radius: 50%;
+    background: var(--accent-2);
+    box-shadow: 0 0 8px var(--accent-2);
+    animation: pulse 2s ease-in-out infinite;
+  }
+  @keyframes pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50%      { opacity: 0.5; transform: scale(0.8); }
+  }
+  .chat-header .meta {
+    color: var(--text-dim); font-size: 12px; margin-left: auto;
+    padding: 6px 12px;
+    background: var(--panel-2);
+    border-radius: 999px;
+    border: 1px solid var(--border);
+  }
+  /* 头部右侧操作区：新会话按钮 + turn 计数 */
+  .chat-header .header-actions {
+    margin-left: auto;
+    display: flex; align-items: center; gap: 10px;
+  }
+  .chat-header .header-actions .meta { margin-left: 0; }
+  .btn-new-session {
+    display: inline-flex; align-items: center; gap: 6px;
+    padding: 7px 14px;
+    font-family: inherit; font-size: 12px; font-weight: 600;
+    color: var(--text-dim);
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 999px;
+    cursor: pointer;
+    transition: color .18s ease, border-color .18s ease, background .18s ease, transform .18s ease;
+    white-space: nowrap;
+  }
+  .btn-new-session:hover {
+    color: var(--accent);
+    border-color: var(--accent);
+    background: rgba(122, 162, 255, 0.12);
+    transform: translateY(-1px);
+  }
+  .btn-new-session:active { transform: translateY(0); }
+  .btn-new-session:disabled { opacity: .45; cursor: not-allowed; transform: none; }
+  .btn-new-session .ns-icon { font-size: 13px; line-height: 1; }
+
+  /* ============ 新会话确认弹窗 ============ */
+  .ns-overlay {
+    position: fixed; inset: 0; z-index: 9999;
+    display: flex; align-items: center; justify-content: center;
+    background: rgba(5, 7, 12, 0.68);
+    backdrop-filter: blur(6px);
+    opacity: 0; transition: opacity .2s ease;
+  }
+  .ns-overlay.show { opacity: 1; }
+  .ns-dialog {
+    width: min(430px, calc(100vw - 40px));
+    padding: 22px 22px 18px;
+    background: var(--panel-solid);
+    border: 1px solid var(--border-strong);
+    border-radius: 16px;
+    box-shadow: var(--shadow-lg);
+    transform: translateY(12px) scale(.97);
+    transition: transform .24s cubic-bezier(.2, .9, .3, 1.15);
+  }
+  .ns-overlay.show .ns-dialog { transform: translateY(0) scale(1); }
+  .ns-dialog h3 {
+    margin: 0 0 8px; font-size: 16px; font-weight: 700; color: var(--text);
+    display: flex; align-items: center; gap: 8px;
+  }
+  .ns-dialog .ns-desc {
+    margin: 0 0 14px; font-size: 13px; line-height: 1.7; color: var(--text-dim);
+  }
+  .ns-dialog .ns-desc b { color: var(--text); font-weight: 600; }
+  .ns-opt {
+    display: flex; align-items: flex-start; gap: 10px;
+    padding: 12px 14px; margin-bottom: 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    cursor: pointer;
+    transition: border-color .18s ease, background .18s ease;
+  }
+  .ns-opt:hover { border-color: var(--border-strong); }
+  .ns-opt input { margin-top: 3px; accent-color: var(--accent); cursor: pointer; flex: none; }
+  .ns-opt .t { font-size: 13px; color: var(--text); font-weight: 600; }
+  .ns-opt .d { font-size: 11.5px; color: var(--text-faint); margin-top: 3px; line-height: 1.6; }
+  .ns-note {
+    font-size: 11.5px; color: var(--text-faint); line-height: 1.6;
+    display: flex; gap: 6px; margin-bottom: 16px;
+  }
+  .ns-actions { display: flex; justify-content: flex-end; gap: 10px; }
+  .ns-actions button {
+    font-family: inherit; font-size: 13px; font-weight: 600;
+    padding: 9px 18px; border-radius: 10px; cursor: pointer;
+    border: 1px solid var(--border); background: transparent; color: var(--text-dim);
+    transition: all .18s ease;
+  }
+  .ns-actions button:hover { color: var(--text); border-color: var(--border-strong); }
+  .ns-actions .ns-confirm {
+    border: none; color: #0b0e14;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-3) 100%);
+  }
+  .ns-actions .ns-confirm:hover { color: #0b0e14; filter: brightness(1.08); }
+  .ns-actions .ns-confirm:disabled { opacity: .6; cursor: not-allowed; filter: none; }
+
+  .proactive-banner {
+    background: linear-gradient(90deg, var(--warn), #ffb37a);
+    color: #1a0d09;
+    padding: 12px 24px;
+    font-weight: 600;
+    display: none;
+    font-size: 13px;
+    animation: slideDown 0.3s ease;
+  }
+  .proactive-banner.show { display: block; }
+  @keyframes slideDown {
+    from { opacity: 0; transform: translateY(-10px); }
+    to   { opacity: 1; transform: translateY(0); }
+  }
+
+  #messages {
+    flex: 1; overflow-y: auto;
+    padding: 24px;
+    display: flex; flex-direction: column; gap: 14px;
+    scroll-behavior: smooth;
+  }
+  #messages::-webkit-scrollbar { width: 6px; }
+  #messages::-webkit-scrollbar-track { background: transparent; }
+  #messages::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+
+  .msg {
+    max-width: 78%;
+    padding: 14px 16px;
+    border-radius: 18px;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    position: relative;
+    animation: msgIn 0.4s cubic-bezier(0.34, 1.56, 0.64, 1);
+    box-shadow: var(--shadow-sm);
+  }
+  @keyframes msgIn {
+    from { opacity: 0; transform: translateY(8px) scale(0.96); }
+    to   { opacity: 1; transform: translateY(0) scale(1); }
+  }
+  .msg.user {
+    align-self: flex-end;
+    background: var(--user);
+    color: #f0f4ff;
+    border-bottom-right-radius: 4px;
+  }
+  .msg.agent {
+    align-self: flex-start;
+    background: var(--agent);
+    border: 1px solid var(--border);
+    border-bottom-left-radius: 4px;
+  }
+  .msg .role {
+    font-size: 11px; color: var(--text-dim);
+    margin-bottom: 6px;
+    display: flex; align-items: center; gap: 6px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .msg .role .name { color: var(--accent); }
+  .msg .mood-badge {
+    display: inline-flex; align-items: center; gap: 4px;
+    margin-left: auto;
+    font-size: 10px; padding: 2px 8px;
+    border-radius: 999px;
+    background: rgba(122, 162, 255, 0.12);
+    color: var(--accent);
+    border: 1px solid rgba(122, 162, 255, 0.2);
+    font-weight: 600;
+  }
+  /* 气泡内的工具步骤（原来只有 Trace 面板能看到） */
+  .msg .steps { display: flex; flex-direction: column; gap: 6px; margin-bottom: 8px; }
+  .msg .steps:empty { display: none; }
+  .step {
+    display: flex; align-items: center; gap: 8px;
+    font-size: 12px; color: var(--text-dim);
+    background: rgba(0, 0, 0, 0.25);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 6px 10px;
+    animation: msgIn 0.25s ease;
+  }
+  .step .t {
+    color: var(--accent); font-weight: 600;
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+  }
+  .step .args {
+    color: var(--text-faint); font-size: 11px;
+    overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 45%;
+  }
+  .step .state { margin-left: auto; font-size: 11px; font-weight: 600; }
+  .step.running .state { color: var(--accent); }
+  .step.done  { border-color: rgba(92, 211, 167, 0.35); }
+  .step.done .state,  .step.done::before  { color: var(--good); }
+  .step.fail  { border-color: rgba(255, 138, 115, 0.35); }
+  .step.fail .state,  .step.fail::before  { color: var(--bad); }
+  .step.done::before { content: '✓'; font-weight: 700; }
+  .step.fail::before { content: '!'; font-weight: 700; }
+  .step .spin {
+    width: 10px; height: 10px; border-radius: 50%;
+    border: 2px solid rgba(122, 162, 255, 0.25);
+    border-top-color: var(--accent);
+    animation: spin 0.8s linear infinite;
+  }
+  .step.done .spin, .step.fail .spin { display: none; }
+  /* 流式光标 */
+  .msg.streaming .content::after {
+    content: ''; display: inline-block;
+    width: 7px; height: 15px; margin-left: 2px;
+    background: var(--accent); border-radius: 1px;
+    vertical-align: -2px;
+    animation: blink 1s steps(2, start) infinite;
+  }
+  @keyframes blink { 0%, 50% { opacity: 1; } 50.01%, 100% { opacity: 0; } }
+  /* 正文里的极简 Markdown */
+  .msg .content strong { color: #fff; font-weight: 700; }
+  .msg .content code {
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-size: 12px;
+    background: rgba(0, 0, 0, 0.3);
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 1px 5px;
+  }
+
+  .msg .tools {
+    margin-top: 10px;
+    font-size: 12px;
+    border-top: 1px solid var(--border);
+    padding-top: 8px;
+  }
+  .msg .tools summary {
+    cursor: pointer;
+    color: var(--text-dim);
+    user-select: none;
+    list-style: none;
+  }
+  .msg .tools summary::-webkit-details-marker { display: none; }
+  .msg .tools summary::before {
+    content: '▶';
+    display: inline-block;
+    margin-right: 6px;
+    transition: transform 0.2s;
+    font-size: 9px;
+  }
+  .msg .tools[open] summary::before { transform: rotate(90deg); }
+  .msg .tools pre {
+    margin: 8px 0 0;
+    padding: 10px;
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 11px;
+    border: 1px solid var(--border);
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+  }
+
+  .indicator {
+    display: none;
+    align-self: flex-start;
+    padding: 12px 16px;
+    background: var(--agent);
+    border-radius: 18px;
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    font-size: 13px;
+    align-items: center;
+    gap: 8px;
+  }
+  .indicator.show { display: inline-flex; }
+  .indicator .dots {
+    display: inline-flex;
+    gap: 4px;
+  }
+  .indicator .dots span {
+    width: 6px; height: 6px;
+    background: var(--accent);
+    border-radius: 50%;
+    animation: bounce 1.4s ease-in-out infinite;
+  }
+  .indicator .dots span:nth-child(2) { animation-delay: 0.16s; }
+  .indicator .dots span:nth-child(3) { animation-delay: 0.32s; }
+  @keyframes bounce {
+    0%, 80%, 100% { transform: translateY(0); opacity: 0.4; }
+    40%           { transform: translateY(-6px); opacity: 1; }
+  }
+
+  /* 空状态 */
+  .empty-state {
+    flex: 1;
+    display: flex; flex-direction: column;
+    align-items: center; justify-content: center;
+    color: var(--text-dim);
+    text-align: center;
+    padding: 40px;
+  }
+  .empty-state .icon {
+    font-size: 56px;
+    margin-bottom: 16px;
+    opacity: 0.4;
+  }
+  .empty-state .title { font-size: 16px; color: var(--text); margin-bottom: 6px; font-weight: 600; }
+  .empty-state .desc { font-size: 13px; line-height: 1.6; max-width: 360px; }
+  .empty-state .examples {
+    margin-top: 20px;
+    display: flex; flex-wrap: wrap; gap: 8px; justify-content: center;
+    max-width: 420px;
+  }
+  .empty-state .examples button {
+    padding: 8px 14px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    border-radius: 999px;
+    font-size: 12px;
+    cursor: pointer;
+    transition: all 0.2s;
+  }
+  .empty-state .examples button:hover {
+    background: rgba(122, 162, 255, 0.12);
+    border-color: var(--accent);
+    color: var(--accent);
+    transform: translateY(-1px);
+  }
+
+  .input-row {
+    padding: 16px 20px;
+    border-top: 1px solid var(--border);
+    background: rgba(0, 0, 0, 0.2);
+    display: flex; gap: 10px;
+    align-items: flex-end;
+  }
+  .input-row textarea {
+    flex: 1; resize: none;
+    height: 48px; max-height: 160px;
+    padding: 12px 16px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    color: var(--text);
+    font: inherit;
+    outline: none;
+    transition: border-color 0.2s, background 0.2s;
+    line-height: 1.5;
+  }
+  .input-row textarea:focus {
+    border-color: var(--accent);
+    background: rgba(31, 36, 44, 0.8);
+  }
+  .input-row textarea::placeholder { color: var(--text-faint); }
+  .input-row button {
+    padding: 0 22px;
+    height: 48px;
+    background: linear-gradient(135deg, var(--accent) 0%, var(--accent-3) 100%);
+    border: none;
+    color: #fff;
+    border-radius: 14px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.2s;
+    box-shadow: 0 4px 12px rgba(122, 162, 255, 0.3);
+    display: flex; align-items: center; gap: 6px;
+  }
+  .input-row button:hover:not(:disabled) {
+    transform: translateY(-1px);
+    box-shadow: 0 6px 16px rgba(122, 162, 255, 0.4);
+  }
+  .input-row button:active:not(:disabled) { transform: translateY(0); }
+  .input-row button:disabled { opacity: 0.5; cursor: not-allowed; }
+  .input-row .send-icon { font-size: 16px; }
+
+  /* 麦克风按钮（语音输入） */
+  .input-row .mic-btn {
+    flex: 0 0 auto;
+    width: 48px; padding: 0;
+    justify-content: center;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    box-shadow: none;
+  }
+  .input-row .mic-btn:hover:not(:disabled) {
+    border-color: var(--accent);
+    color: var(--accent);
+    box-shadow: none;
+  }
+  .input-row .mic-btn .mic-icon { font-size: 18px; line-height: 1; }
+  .input-row .mic-btn.recording {
+    background: rgba(255, 92, 92, 0.15);
+    border-color: #ff5c5c;
+    color: #ff5c5c;
+    animation: mic-pulse 1.1s ease-in-out infinite;
+  }
+  .input-row .mic-btn.hidden { display: none; }
+  @keyframes mic-pulse {
+    0%, 100% { opacity: 1; transform: scale(1); }
+    50% { opacity: 0.55; transform: scale(0.94); }
+  }
+
+  /* 学科选择器（语音识别热词 + 思考框架） */
+  .input-row .subject-select {
+    flex: 0 0 auto;
+    height: 48px;
+    max-width: 132px;
+    padding: 0 10px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    color: var(--text-dim);
+    border-radius: 14px;
+    font-size: 13px;
+    cursor: pointer;
+    outline: none;
+    transition: all 0.2s;
+  }
+  .input-row .subject-select:hover,
+  .input-row .subject-select:focus {
+    border-color: var(--accent);
+    color: var(--accent);
+  }
+  .input-row .subject-select.hidden { display: none; }
+  .input-row .subject-select option { background: var(--panel-2); color: var(--text); }
+
+  /* ============ 右：侧栏 ============ */
+  .side {
+    background: var(--panel);
+    backdrop-filter: blur(24px) saturate(180%);
+    -webkit-backdrop-filter: blur(24px) saturate(180%);
+    border: 1px solid var(--border);
+    border-radius: 18px;
+    box-shadow: var(--shadow-lg);
+    overflow: hidden;
+    display: flex; flex-direction: column;
+  }
+  .tabs {
+    display: flex;
+    padding: 6px;
+    border-bottom: 1px solid var(--border);
+    gap: 4px;
+    background: rgba(0, 0, 0, 0.2);
+  }
+  .tab {
+    flex: 1;
+    padding: 10px 12px;
+    text-align: center;
+    cursor: pointer;
+    color: var(--text-dim);
+    font-size: 13px;
+    font-weight: 600;
+    border-radius: 10px;
+    transition: all 0.25s;
+    position: relative;
+  }
+  .tab:hover { color: var(--text); background: var(--panel-2); }
+  .tab.active {
+    color: var(--text);
+    background: linear-gradient(135deg, rgba(122, 162, 255, 0.18), rgba(192, 132, 252, 0.18));
+    box-shadow: inset 0 0 0 1px rgba(122, 162, 255, 0.3);
+  }
+  .tab-body {
+    flex: 1; overflow-y: auto;
+    padding: 18px;
+    display: none;
+  }
+  .tab-body.active { display: block; }
+  .tab-body::-webkit-scrollbar { width: 5px; }
+  .tab-body::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+
+  /* ============ 情绪面板 ============ */
+  .mood-hero {
+    text-align: center;
+    padding: 18px 0 24px;
+    position: relative;
+  }
+  .mood-ring {
+    width: 150px; height: 150px;
+    margin: 0 auto 18px;
+    position: relative;
+  }
+  .mood-ring svg { transform: rotate(-90deg); }
+  .mood-ring circle.bg {
+    stroke: var(--border-strong);
+    fill: none; stroke-width: 10;
+  }
+  .mood-ring circle.fg {
+    fill: none; stroke-width: 10;
+    stroke-linecap: round;
+    transition: stroke-dashoffset 0.8s cubic-bezier(0.4, 0, 0.2, 1), stroke 0.6s;
+    filter: drop-shadow(0 0 6px currentColor);
+  }
+  .mood-ring .label {
+    position: absolute; inset: 0;
+    display: flex; align-items: center; justify-content: center;
+    flex-direction: column;
+  }
+  .mood-ring .label .num {
+    font-size: 30px; font-weight: 800;
+    background: linear-gradient(135deg, var(--accent), var(--accent-2));
+    -webkit-background-clip: text;
+    background-clip: text;
+    color: transparent;
+    letter-spacing: -1px;
+  }
+  .mood-ring .label .text {
+    color: var(--text-dim); font-size: 12px;
+    margin-top: 4px;
+    font-weight: 500;
+  }
+  .meter {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 10px;
+  }
+  .meter .name {
+    display: flex; justify-content: space-between;
+    font-size: 12px; color: var(--text-dim);
+    margin-bottom: 8px;
+    font-weight: 600;
+    text-transform: uppercase;
+    letter-spacing: 0.5px;
+  }
+  .meter .name .v {
+    color: var(--text);
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+    font-weight: 700;
+  }
+  .meter .bar {
+    height: 6px;
+    background: rgba(0, 0, 0, 0.4);
+    border-radius: 3px;
+    overflow: hidden;
+  }
+  .meter .fill {
+    height: 100%;
+    border-radius: 3px;
+    transition: width 0.6s cubic-bezier(0.4, 0, 0.2, 1);
+    position: relative;
+  }
+  .meter .fill.mood    { background: linear-gradient(90deg, var(--accent), #a5c2ff); }
+  .meter .fill.energy  { background: linear-gradient(90deg, var(--accent-2), #8ee8c4); }
+  .meter .fill.stress  { background: linear-gradient(90deg, var(--warn), #ffb39e); }
+
+  .mood-summary {
+    margin-top: 14px;
+    padding: 14px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 12px;
+    color: var(--text-dim);
+    line-height: 1.7;
+  }
+  .mood-summary .emoji {
+    font-size: 16px;
+    margin-right: 6px;
+  }
+
+  /* ============ 记忆面板 ============ */
+  .mem-search {
+    width: 100%;
+    padding: 10px 14px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    color: var(--text);
+    margin-bottom: 14px;
+    font: inherit;
+    outline: none;
+    transition: border-color 0.2s;
+  }
+  .mem-search:focus { border-color: var(--accent); }
+  .mem-search::placeholder { color: var(--text-faint); }
+
+  .mem-section { margin-bottom: 22px; }
+  .mem-section h3 {
+    font-size: 11px;
+    text-transform: uppercase;
+    color: var(--text-dim);
+    margin: 0 0 10px;
+    letter-spacing: 1.5px;
+    font-weight: 700;
+    display: flex; align-items: center; gap: 8px;
+  }
+  .mem-section h3 .count {
+    background: var(--panel-2);
+    color: var(--text);
+    padding: 1px 7px;
+    border-radius: 999px;
+    font-size: 10px;
+    font-weight: 700;
+  }
+  .mem-item {
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 12px 14px;
+    margin-bottom: 8px;
+    font-size: 13px;
+    transition: all 0.2s;
+    animation: msgIn 0.3s ease;
+  }
+  .mem-item:hover {
+    border-color: var(--border-strong);
+    transform: translateX(2px);
+  }
+  .mem-item .content { margin-bottom: 8px; line-height: 1.5; }
+  .mem-item .meta {
+    font-size: 11px; color: var(--text-dim);
+    display: flex; gap: 6px; flex-wrap: wrap;
+    align-items: center;
+  }
+  .mem-item.status-superseded { opacity: 0.55; }
+  .mem-item.status-superseded .content { text-decoration: line-through; }
+  .mem-item.status-forgotten .content { color: var(--bad); }
+  .badge {
+    font-size: 10px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background: var(--border);
+    color: var(--text-dim);
+    font-weight: 600;
+    letter-spacing: 0.3px;
+  }
+  .badge.bad  { background: rgba(255, 138, 115, 0.18); color: var(--bad); }
+  .badge.good { background: rgba(92, 211, 167, 0.18); color: var(--good); }
+
+  /* ============ Trace 面板 ============ */
+  .trace-hint {
+    font-size: 11px;
+    color: var(--text-dim);
+    margin-bottom: 12px;
+    padding: 10px 12px;
+    background: var(--panel-2);
+    border-radius: 10px;
+    border-left: 2px solid var(--accent);
+    line-height: 1.5;
+  }
+  .trace-row {
+    padding: 12px 14px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    margin-bottom: 6px;
+    cursor: pointer;
+    font-size: 12px;
+    transition: all 0.2s;
+  }
+  .trace-row:hover {
+    border-color: var(--border-strong);
+    transform: translateX(2px);
+  }
+  .trace-row.active {
+    border-color: var(--accent);
+    background: linear-gradient(135deg, rgba(122, 162, 255, 0.12), rgba(192, 132, 252, 0.08));
+    box-shadow: 0 4px 12px rgba(122, 162, 255, 0.15);
+  }
+  .trace-row .id {
+    color: var(--accent);
+    font-weight: 700;
+    font-size: 11px;
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+  }
+  .trace-row .input {
+    color: var(--text-dim);
+    margin-top: 4px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
+  #trace-detail {
+    margin-top: 14px;
+    padding: 16px;
+    background: var(--panel-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    font-size: 12px;
+    display: none;
+    line-height: 1.6;
+  }
+  #trace-detail.show { display: block; animation: msgIn 0.3s ease; }
+  #trace-detail h4 {
+    margin: 14px 0 6px;
+    color: var(--accent);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 1.2px;
+    font-weight: 700;
+    display: flex; align-items: center; gap: 6px;
+  }
+  #trace-detail h4:first-child { margin-top: 0; }
+  #trace-detail pre {
+    margin: 0;
+    padding: 10px;
+    background: rgba(0, 0, 0, 0.4);
+    border-radius: 8px;
+    overflow-x: auto;
+    font-size: 11px;
+    white-space: pre-wrap;
+    word-wrap: break-word;
+    border: 1px solid var(--border);
+    font-family: 'SF Mono', Menlo, Consolas, monospace;
+  }
+  #trace-detail .qa-list {
+    padding-left: 18px;
+    margin: 4px 0;
+    color: var(--text-dim);
+  }
+  #trace-detail .qa-list li { margin-bottom: 3px; }
+
+  /* ============ 响应式 ============ */
+  @media (max-width: 900px) {
+    body { grid-template-columns: 1fr; grid-template-rows: 1fr auto; padding: 8px; gap: 8px; }
+    .side { max-height: 40vh; }
+  }
+
+  /* ============ 滚动条 ============ */
+  ::-webkit-scrollbar { width: 6px; height: 6px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+  ::-webkit-scrollbar-thumb { background: var(--border-strong); border-radius: 3px; }
+  ::-webkit-scrollbar-thumb:hover { background: rgba(255,255,255,0.25); }
+
+  /* ============ Mock 模式横幅 ============ */
+  #mode-banner {
+    grid-column: 1 / -1;
+    margin: 0;
+    padding: 10px 16px;
+    border-radius: 12px;
+    background: linear-gradient(135deg, rgba(255, 200, 80, 0.18), rgba(255, 140, 80, 0.18));
+    border: 1px solid rgba(255, 200, 80, 0.4);
+    color: #ffe9b8;
+    font-size: 13px;
+    line-height: 1.5;
+    align-items: center;
+    gap: 10px;
+    backdrop-filter: blur(12px);
+    display: none;
+  }
+  #mode-banner code {
+    font-family: "SF Mono", Menlo, Consolas, monospace;
+    font-size: 12px;
+  }
+  #mode-banner button {
+    background: none;
+    border: 0;
+    color: #ffe9b8;
+    cursor: pointer;
+    font-size: 16px;
+    opacity: 0.6;
+    padding: 4px 8px;
+  }
+  #mode-banner button:hover { opacity: 1; }
+  #mode-banner.is-ok {
+    background: linear-gradient(135deg, rgba(92, 211, 167, 0.20), rgba(80, 180, 255, 0.16));
+    border-color: rgba(92, 211, 167, 0.45);
+    color: #c9ffe9;
+  }
+  #mode-banner.is-err {
+    background: linear-gradient(135deg, rgba(255, 110, 110, 0.22), rgba(255, 160, 80, 0.16));
+    border-color: rgba(255, 110, 110, 0.5);
+    color: #ffd9d2;
+  }
+  #mode-banner .pill {
+    background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,255,255,0.16);
+    border-radius: 8px;
+    color: inherit;
+    font-size: 12px;
+    padding: 5px 10px;
+    opacity: 0.9;
+    cursor: pointer;
+    white-space: nowrap;
+  }
+  #mode-banner .pill:hover { opacity: 1; border-color: rgba(255,255,255,0.35); }
+  #mode-banner input {
+    background: rgba(0,0,0,0.35);
+    border: 1px solid rgba(255,255,255,0.18);
+    border-radius: 8px;
+    color: #fff;
+    font-size: 12px;
+    padding: 5px 8px;
+    min-width: 220px;
+    outline: none;
+  }
+  #mode-banner input:focus { border-color: var(--accent); }
+
+  /* Mock 模式时给整体一个微妙的橙色边框，提示当前非真实连接 */
+  body.mock-mode::before {
+    background:
+      radial-gradient(ellipse 80% 60% at 15% 20%, rgba(255, 200, 80, 0.16), transparent 60%),
+      radial-gradient(ellipse 70% 50% at 85% 80%, rgba(255, 140, 80, 0.10), transparent 60%),
+      radial-gradient(ellipse 60% 50% at 50% 50%, rgba(92, 211, 167, 0.06), transparent 70%),
+      linear-gradient(160deg, var(--bg-grad-1) 0%, var(--bg-grad-2) 50%, var(--bg) 100%) !important;
+  }
+  /* ===== 塔菲立绘：右下角常驻 ===== */
+  #mascot {
+    position: fixed;
+    right: 8px;
+    bottom: 0;
+    z-index: 50;
+    pointer-events: auto;
+    cursor: pointer;
+    user-select: none;
+    -webkit-user-drag: none;
+    filter: drop-shadow(0 8px 24px rgba(0,0,0,0.45));
+    animation: mascot-float 5.4s ease-in-out infinite;
+    transition: opacity .3s;
+    opacity: 0.92;
+  }
+  #mascot:hover { opacity: 1; }
+
+  /* ===== 立绘表现升级（2026-10-05）：分层异步动效 + 3D 视差 + 随机微动作 + 氛围 ===== */
+  /* 3D 视差：外层给透视，内层承接倾斜（跟随指针/陀螺仪，幅度克制才显高级） */
+  .mascot-persp { position: relative; z-index: 2; perspective: 1100px; }
+  .mascot-tilt {
+    transform-style: preserve-3d;
+    transition: transform .45s cubic-bezier(.22,.61,.36,1);
+    will-change: transform;
+  }
+  /* 微动作层：随机小动作 + 点击弹跳都挂它上面（与浮动/摇摆解耦） */
+  .mascot-micro {
+    position: relative;
+    transform-origin: 50% 100%;
+    transition: transform .6s cubic-bezier(.34,1.4,.5,1);
+  }
+  #mascot .mascot-micro.act-lookleft  { transform: rotate(-2.2deg) translateX(-3px); }
+  #mascot .mascot-micro.act-lookright { transform: rotate(2.2deg)  translateX(3px); }
+  #mascot .mascot-micro.act-stretch   { transform: scale(1, 1.022) translateY(-6px); }
+  #mascot .mascot-micro.act-tilt      { transform: rotate(1.6deg) skewX(-1.2deg); }
+  /* 地面落影：与浮动反相，制造「离地」纵深感 */
+  .m-groundshadow {
+    position: absolute; left: 50%; bottom: 4px; z-index: 0;
+    width: 190px; height: 26px; border-radius: 50%; pointer-events: none;
+    background: radial-gradient(ellipse at center, rgba(0,0,0,.5), rgba(0,0,0,0) 70%);
+    transform: translateX(-50%);
+    animation: m-shadow 5.4s ease-in-out infinite;
+  }
+  @keyframes m-shadow {
+    0%, 100% { transform: translateX(-50%) scale(1);    opacity: .8; }
+    50%      { transform: translateX(-50%) scale(.9);   opacity: .55; }
+  }
+  /* 氛围光晕（在角色身后） */
+  .m-aura {
+    position: absolute; left: 50%; bottom: -30px; z-index: 0; pointer-events: none;
+    width: 400px; height: 400px; transform: translateX(-50%); border-radius: 50%;
+    background: radial-gradient(circle at 50% 60%, rgba(122,162,255,.20), rgba(192,132,252,.10) 42%, transparent 70%);
+    filter: blur(4px); opacity: .9;
+  }
+  /* 漂浮粒子：从脚下缓慢升起的光点 */
+  .m-particles {
+    position: absolute; left: -70px; right: -70px; top: -120px; bottom: 0;
+    z-index: 0; overflow: hidden; pointer-events: none;
+  }
+  .m-particles i {
+    position: absolute; bottom: 0; border-radius: 50%;
+    background: radial-gradient(circle, #fff 0%, rgba(255,224,246,.85) 40%, rgba(255,224,246,0) 72%);
+    animation: m-floatup linear infinite;
+  }
+  @keyframes m-floatup {
+    0%   { transform: translateY(10px) scale(.4); opacity: 0; }
+    20%  { opacity: .9; }
+    100% { transform: translateY(-420px) scale(1); opacity: 0; }
+  }
+  .m-layer img {
+    height: 100%;
+    width: auto;
+    display: block;
+    -webkit-user-drag: none;
+    /* 氛围滤镜：明暗/饱和/色相由 JS 按心情连续调节（变量挂在 #mascot 上） */
+    filter: brightness(var(--pb, 1)) saturate(var(--ps, 1)) hue-rotate(var(--ph, 0deg));
+    transition: filter .5s linear;
+  }
+  /* 双层立绘：心情切换时旧层淡出、新层淡入，实现"动态衔接"而不是硬切 */
+  .m-layer {
+    position: absolute; inset: 0;
+    display: flex; align-items: flex-end; justify-content: center;
+    opacity: 0;
+    transition: opacity 460ms cubic-bezier(.33,.8,.28,1), transform 460ms cubic-bezier(.33,.8,.28,1);
+    will-change: opacity, transform;
+    pointer-events: none;
+  }
+  /* 心情贴纸（建在层内，跟着层一起淡入淡出） */
+  .m-fx { position: absolute; inset: 0; pointer-events: none; z-index: 6; }
+  .fx { position: absolute; pointer-events: none; }
+  .fx-hearts span { position: absolute; font-size: 22px; animation: heartUp 2.4s ease-out infinite; }
+  .fx-hearts span:nth-child(2) { left: 26px; font-size: 16px; animation-delay: .8s; }
+  .fx-hearts span:nth-child(3) { left: -20px; font-size: 14px; animation-delay: 1.5s; }
+  @keyframes heartUp { 0% { transform: translateY(6px) scale(.6); opacity: 0; } 25% { opacity: 1; } 100% { transform: translateY(-34px) scale(1.05); opacity: 0; } }
+  .fx-tear { font-size: 17px; animation: tearDrop 2.6s ease-in infinite; }
+  @keyframes tearDrop { 0% { transform: translateY(0); opacity: 0; } 15% { opacity: 1; } 70% { transform: translateY(20px); opacity: .9; } 100% { transform: translateY(26px); opacity: 0; } }
+  .fx-anger { font-size: 28px; animation: angerPulse 1.5s ease-in-out infinite; }
+  @keyframes angerPulse { 0%,100% { transform: scale(.82) rotate(-6deg); opacity: .75; } 50% { transform: scale(1.12) rotate(4deg); opacity: 1; } }
+  .fx-zzz { font-size: 24px; animation: zzzFloat 3s ease-in-out infinite; }
+  @keyframes zzzFloat { 0%,100% { transform: translateY(0) scale(.9); opacity: .55; } 50% { transform: translateY(-8px) scale(1.05); opacity: 1; } }
+  /* 星尘粒子：只在"超开心"档转场时飘起一次 */
+  .m-sparks { position: absolute; inset: 0; pointer-events: none; z-index: 8; }
+  .spark {
+    position: absolute; display: block; border-radius: 50%;
+    background: radial-gradient(circle, #fff 0%, rgba(255,224,246,.92) 42%, rgba(255,224,246,0) 72%);
+  }
+  /* 轻轻上下浮动，像悬浮在页面上 */
+  @keyframes mascot-float {
+    0%, 100% { transform: translateY(0); }
+    50%      { transform: translateY(-14px); }
+  }
+  /* 点击立绘时蹦一下（挂在微动作层，避免覆盖 #mascot 自身的浮动动画） */
+  #mascot .mascot-micro.bounce { animation: mascot-bounce .5s ease; }
+  @keyframes mascot-bounce {
+    0%   { transform: scale(1) translateY(0); }
+    35%  { transform: scale(1.06, 0.94) translateY(6px); }
+    65%  { transform: scale(0.97, 1.04) translateY(-16px); }
+    100% { transform: scale(1) translateY(0); }
+  }
+  /* 手机等窄屏自动缩小，不挡聊天（高度改在 .mascot-breathe 上，宽度按比例自动算） */
+  @media (max-width: 900px) {
+    .mascot-breathe { height: 240px; }
+    #mascot { opacity: 0.75; }
+    .m-groundshadow { width: 120px; height: 18px; }
+    .m-aura { width: 300px; height: 300px; }
+  }
+  /* ===== 细微待机动画（呼吸/摇晃/眨眼）===== */
+  .mascot-sway {
+    animation: mascot-sway 8.5s ease-in-out infinite;
+    transform-origin: 50% 90%;
+  }
+  @keyframes mascot-sway {
+    0%, 100% { transform: rotate(-1.0deg); }
+    50%      { transform: rotate(1.2deg); }
+  }
+  .mascot-breathe {
+    position: relative;      /* 眼皮以这个盒子定位 */
+    height: 460px;           /* 立绘高度（2026-10-05 由 300 → 460，想再大改这里） */
+    aspect-ratio: 681 / 1832; /* 宽度按立绘比例自动算 */
+    animation: mascot-breathe 4.6s ease-in-out infinite;
+    transform-origin: 50% 100%;
+  }
+  /* 呼吸：胸口方向轻微起伏，幅度极小才显高级 */
+  @keyframes mascot-breathe {
+    0%, 100% { transform: scale(1, 1) translateY(0); }
+    50%      { transform: scale(1.008, 1.016) translateY(-2px); }
+  }
+  /* 眼皮：平时藏起（scaleY 0），眨眼时从上落下 */
+  .eyelid {
+    position: absolute;
+    transform: scaleY(0);
+    transform-origin: center top;
+    background: linear-gradient(180deg, #fdeee0 0%, #fbe8d9 72%, #f2d8c6 100%);
+    border-bottom: 2px solid #6b4636;          /* 睫毛线 */
+    border-radius: 0 0 55% 55% / 0 0 90% 90%;  /* 底缘弯成睫毛弧度 */
+    pointer-events: none;
+  }
+  /* 眼皮坐标是 CSS 变量：JS 会按当前档位的立绘换一套（每张图眼睛位置不同） */
+  .eyelid.eye-left  { left: var(--el-x, 30.8%); top: var(--el-y, 13.1%); width: var(--el-w, 8.6%); height: var(--el-h, 2.8%); }
+  .eyelid.eye-right { left: var(--er-x, 47.2%); top: var(--er-y, 13.1%); width: var(--er-w, 8.4%); height: var(--er-h, 2.6%); }
+  .mascot-breathe.blinking .eyelid { transform: scaleY(1); transition: transform 70ms ease-in; }
+  .mascot-breathe .eyelid { transition: transform 90ms ease-out; }
+
+  /* ============ 通话模式（全双工语音对话）增量样式 ============ */
+  .call-bar {
+    display: none;
+    align-items: center;
+    gap: 10px;
+    margin: 0 0 8px;
+    padding: 8px 12px;
+    border-radius: 14px;
+    background: linear-gradient(135deg, rgba(122, 162, 255, 0.14), rgba(192, 132, 252, 0.12));
+    border: 1px solid var(--border-strong);
+    font-size: 13px;
+    color: var(--text);
+    box-shadow: var(--shadow-sm);
+  }
+  .call-bar.show { display: flex; }
+  .call-dot {
+    flex: 0 0 auto;
+    width: 10px; height: 10px; border-radius: 50%;
+    background: var(--accent-2);
+    box-shadow: 0 0 0 0 rgba(92, 211, 167, 0.55);
+    animation: call-pulse 1.4s ease-out infinite;
+  }
+  .call-bar.thinking .call-dot { background: var(--accent); }
+  .call-bar.speaking .call-dot { background: var(--accent-3); }
+  .call-bar.recognizing .call-dot { background: var(--warn); }
+  @keyframes call-pulse {
+    0%   { box-shadow: 0 0 0 0 rgba(92, 211, 167, 0.45); }
+    70%  { box-shadow: 0 0 0 10px rgba(92, 211, 167, 0); }
+    100% { box-shadow: 0 0 0 0 rgba(92, 211, 167, 0); }
+  }
+  .call-status { flex: 0 0 auto; color: var(--text); font-weight: 600; }
+  .call-level {
+    flex: 0 0 84px; height: 6px; border-radius: 4px;
+    background: rgba(255, 255, 255, 0.08); overflow: hidden;
+  }
+  .call-level i {
+    display: block; height: 100%; width: 0%;
+    background: linear-gradient(90deg, var(--accent-2), var(--accent));
+    transition: width 0.08s linear;
+  }
+  .call-hint {
+    flex: 1 1 auto; min-width: 0;
+    color: var(--text-faint); font-size: 12px;
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .call-hangup {
+    flex: 0 0 auto;
+    padding: 5px 12px; border-radius: 10px;
+    border: 1px solid rgba(255, 92, 92, 0.5);
+    background: rgba(255, 92, 92, 0.14);
+    color: #ff9b9b; cursor: pointer; font-size: 12px;
+    transition: background 0.2s;
+  }
+  .call-hangup:hover { background: rgba(255, 92, 92, 0.26); }
+
+  /* 输入栏里的「通话」按钮（复用 mic-btn 版式） */
+  .input-row .call-btn { width: 48px; }
+  .input-row .call-btn .mic-icon { font-size: 17px; }
+  .input-row .call-btn.active {
+    background: rgba(92, 211, 167, 0.16);
+    border-color: var(--accent-2);
+    color: var(--accent-2);
+    animation: mic-pulse 1.6s ease-in-out infinite;
+  }
+
+</style>
+</head>
+<body>
+
+<!-- 左：对话卡片 -->
+<div class="card chat-col">
+  <div class="chat-header">
+    <div class="avatar"><img id="avatar-img" src="/taffy.png" alt="Nova"></div>
+    <div>
+      <h1>Nova</h1>
+      <div class="sub">A persistent, observable role agent</div>
+    </div>
+    <div class="header-actions">
+      <!-- 新会话：清空聊天记录（可选同时清空长期记忆），一键开始全新一段 -->
+      <button type="button" id="new-session-btn" class="btn-new-session"
+              title="开启全新会话：清空聊天记录（可选同时清空长期记忆）">
+        <span class="ns-icon">🆕</span><span>新会话</span>
+      </button>
+      <div class="meta" id="turn-counter">0 turns</div>
+    </div>
+  </div>
+  <div id="proactive" class="proactive-banner"></div>
+  <div id="messages">
+    <div class="empty-state" id="empty-state">
+      <div class="icon">💬</div>
+      <div class="title">和 Nova 开始对话吧</div>
+      <div class="desc">Nova 会记住你说过的偏好、查询过的天气、设置过的提醒，每一轮都带着记忆和情绪回复你。</div>
+      <div class="examples">
+        <button data-q="你今天心情怎么样？">💭 问问心情</button>
+        <button data-q="北京天气怎么样？">🌤️ 查个天气</button>
+        <button data-q="我喜欢咖啡，记住一下">☕ 存个偏好</button>
+        <button data-q="5 分钟后提醒我喝水">⏰ 设个提醒</button>
+      </div>
+    </div>
+  </div>
+  <div id="indicator" class="indicator">
+    <span class="dots"><span></span><span></span><span></span></span>
+    <span id="stage-text">Nova 在想</span>
+  </div>
+  <!-- 通话模式状态条（开启通话后显示） -->
+  <div id="call-bar" class="call-bar">
+    <span class="call-dot"></span>
+    <span class="call-status" id="call-status">正在聆听…</span>
+    <span class="call-level"><i id="call-level-fill"></i></span>
+    <span class="call-hint">免提对话中 · 直接说话，Nova 应答时可随时插话打断</span>
+    <button type="button" id="call-hangup" class="call-hangup" title="结束通话">挂断</button>
+  </div>
+  <form id="chat-form" class="input-row">
+    <button type="button" id="mic-btn" class="mic-btn" title="点击开始/结束录音">
+      <span class="mic-icon">🎙</span>
+    </button>
+    <!-- 通话模式：连续对话、免提免按（点一下开启/结束） -->
+    <button type="button" id="call-btn" class="mic-btn call-btn" title="通话模式：连续对话，免提免按">
+      <span class="mic-icon">📞</span>
+    </button>
+    <select id="subject-select" class="subject-select" title="选择学科：提升语音识别专业名词准确率，并启用学科思考框架">
+      <option value="">通用</option>
+    </select>
+    <textarea id="input" placeholder="说点什么…（Enter 发送，Shift+Enter 换行）" autocomplete="off"></textarea>
+    <button type="submit" id="send-btn">
+      <span class="send-icon">↑</span>
+      <span>发送</span>
+    </button>
+  </form>
+</div>
+
+<!-- 右：侧栏 -->
+<div class="side">
+  <div class="tabs">
+    <div class="tab active" data-tab="emotion">🧠 情绪</div>
+    <div class="tab" data-tab="memory">💾 记忆</div>
+    <div class="tab" data-tab="trace">📊 Trace</div>
+  </div>
+
+  <!-- 情绪 -->
+  <div id="tab-emotion" class="tab-body active">
+    <div class="mood-hero">
+      <div class="mood-ring">
+        <svg width="150" height="150" viewBox="0 0 150 150">
+          <circle class="bg" cx="75" cy="75" r="62"></circle>
+          <circle id="mood-arc" class="fg" cx="75" cy="75" r="62"
+                  stroke="var(--accent)" stroke-dasharray="389.6" stroke-dashoffset="155.8"></circle>
+        </svg>
+        <div class="label">
+          <div class="num" id="mood-num">0.62</div>
+          <div class="text" id="mood-text">不错</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="meter">
+      <div class="name"><span>😊 Mood</span><span class="v" id="mood-v">0.62</span></div>
+      <div class="bar"><div id="mood-fill" class="fill mood" style="width:62%"></div></div>
+    </div>
+    <div class="meter">
+      <div class="name"><span>⚡ Energy</span><span class="v" id="energy-v">0.65</span></div>
+      <div class="bar"><div id="energy-fill" class="fill energy" style="width:65%"></div></div>
+    </div>
+    <div class="meter">
+      <div class="name"><span>🔥 Stress</span><span class="v" id="stress-v">0.20</span></div>
+      <div class="bar"><div id="stress-fill" class="fill stress" style="width:20%"></div></div>
+    </div>
+
+    <div id="mood-summary" class="mood-summary">
+      <span class="emoji">💡</span> 每轮对话都会更新上面这些状态。<br>
+      夸 Nova → mood↑，抱怨 → mood↓/stress↑，几轮后会自然向 baseline 衰减。
+    </div>
+  </div>
+
+  <!-- 记忆 -->
+  <div id="tab-memory" class="tab-body">
+    <input id="mem-search" class="mem-search" placeholder="🔍 搜索记忆…">
+    <div id="mem-list"></div>
+  </div>
+
+  <!-- Trace -->
+  <div id="tab-trace" class="tab-body">
+    <div class="trace-hint">
+      点击任一回合查看：当时看到了什么、记起了什么、调用了什么工具、状态如何变化（题目 Prelude 四连问的答案）。
+    </div>
+    <div id="trace-list"></div>
+    <div id="trace-detail"></div>
+  </div>
+</div>
+
+<!-- 模式提示横幅：mock 模式时显示，real 模式自动隐藏 -->
+<div id="mode-banner">
+  <span id="mode-banner-icon" style="font-size:18px">⚠️</span>
+  <span id="mode-banner-text" style="flex:1"></span>
+  <span id="mode-banner-actions"></span>
+  <button id="mode-banner-close" title="关闭">✕</button>
+</div>
+
+<script>
+// 【调试钩子】把未捕获的 JS 错误显示到标题栏，方便排查（平时不影响任何功能）
+window.addEventListener('error', function (e) {
+  document.title = 'ERR: ' + e.message + ' @ line ' + e.lineno;
+});
+// ============================================================
+// 模式检测
+//   默认：file:// → mock；http(s):// → ping 后端，通就 real，不通降级 mock
+//   强制：?real=1（或 localStorage nova:forceReal=1）→ 即使 file:// 也连真实后端
+//   后端地址：?api=http://127.0.0.1:8000 或 localStorage nova:apiBase；默认 127.0.0.1:8000
+// ============================================================
+const IS_FILE = location.protocol === 'file:';
+const QS = new URLSearchParams(location.search);
+const LS = {
+  get(k) { try { return localStorage.getItem(k); } catch (e) { return null; } },
+  set(k, v) { try { localStorage.setItem(k, v); } catch (e) {} },
+  del(k) { try { localStorage.removeItem(k); } catch (e) {} },
+};
+const DEFAULT_API = IS_FILE ? 'http://127.0.0.1:8000' : location.origin;
+let API_BASE = (QS.get('api') || LS.get('nova:apiBase') || DEFAULT_API).replace(/\/+$/, '');
+let FORCE_REAL = QS.get('real') === '1' || LS.get('nova:forceReal') === '1';
+let USE_MOCK = !FORCE_REAL && IS_FILE; // http 时还要再探测一次
+
+// banner 引用
+const banner = document.getElementById('mode-banner');
+const bannerIcon = document.getElementById('mode-banner-icon');
+const bannerText = document.getElementById('mode-banner-text');
+const bannerActions = document.getElementById('mode-banner-actions');
+const bannerClose = document.getElementById('mode-banner-close');
+bannerClose?.addEventListener('click', () => { banner.style.display = 'none'; });
+
+function renderBanner(kind, icon, html, actions) {
+  if (!banner) return;
+  banner.style.display = 'flex';
+  banner.classList.toggle('is-ok', kind === 'ok');
+  banner.classList.toggle('is-err', kind === 'err');
+  bannerIcon.textContent = icon;
+  bannerText.innerHTML = html;
+  bannerActions.innerHTML = '';
+  (actions || []).forEach(a => {
+    const b = document.createElement('button');
+    b.className = 'pill';
+    b.textContent = a.label;
+    b.onclick = a.onClick;
+    bannerActions.appendChild(b);
+  });
+}
+
+function showMockBanner(reason) {
+  document.body.classList.add('mock-mode');
+  renderBanner('warn', '⚠️',
+    `当前是 <b style="color:#ffcc66">Mock 模式</b>${reason ? '（' + reason + '）' : ''}。对话/状态/记忆都是前端模拟。`,
+    [{ label: '🔌 连接后端', onClick: askBackendUrl }]);
+}
+function showRealBanner() {
+  document.body.classList.remove('mock-mode');
+  renderBanner('ok', '🔗',
+    `已连接真实后端 <code>${API_BASE}</code> — Nova 的回复来自 <code>app.py</code>。`,
+    [{ label: '切回 Mock', onClick: () => { LS.set('nova:forceReal', '0'); location.reload(); } }]);
+  setTimeout(() => { if (banner.classList.contains('is-ok')) banner.style.display = 'none'; }, 4000);
+}
+function showConnErrBanner() {
+  document.body.classList.add('mock-mode');
+  USE_MOCK = true;
+  renderBanner('err', '🔌',
+    `连不上后端 <code>${API_BASE}</code>。请在 <code>Nova_温柔离线版</code> 目录执行 ` +
+    `<code style="background:rgba(0,0,0,0.35);padding:2px 6px;border-radius:4px">python -m uvicorn app:app --port 8000</code>，` +
+    `然后访问 <code>http://127.0.0.1:8000</code>（不要直接双击 HTML）。已临时回退 Mock。`,
+    [{ label: '重试', onClick: () => probeBackend(true) }, { label: '改地址', onClick: askBackendUrl }]);
+}
+function hideMockBanner() {
+  if (banner) banner.style.display = 'none';
+  document.body.classList.remove('mock-mode');
+}
+
+// 让用户输入后端地址并记住（localStorage），然后重载进真实模式
+function askBackendUrl() {
+  const cur = API_BASE;
+  renderBanner('warn', '🔌',
+    `后端地址：<input id="api-base-input" value="${cur}" placeholder="http://127.0.0.1:8000">`,
+    [{ label: '连接', onClick: () => {
+        const v = (document.getElementById('api-base-input')?.value || '').trim().replace(/\/+$/, '');
+        if (!v) return;
+        LS.set('nova:apiBase', v);
+        LS.set('nova:forceReal', '1');
+        const u = new URL(location.href);
+        u.searchParams.set('real', '1');
+        u.searchParams.set('api', v);
+        location.href = u.toString();
+      }},
+     { label: '取消', onClick: () => { USE_MOCK ? showMockBanner() : hideMockBanner(); } }]);
+  document.getElementById('api-base-input')?.focus();
+}
+
+// ============================================================
+// Mock 后端（前端内置），所有原 fetch/EventSource 都路由过来
+// ============================================================
+const mockDB = {
+  state: {
+    persona: { name: 'Nova', description: 'A persistent, observable role agent (mock)' },
+    emotion: { mood: 0.62, energy: 0.65, stress: 0.20 },
+    mood_text: '不错',
+  },
+  memories: [
+    {id:1, type:'preference', content:'用户喜欢咖啡', slot_key:'food', importance:5, status:'active', superseded_by:null, count:2},
+    {id:2, type:'identity',   content:'用户叫小张，是学生', slot_key:'profile', importance:4, status:'active', superseded_by:null, count:1},
+    {id:3, type:'preference', content:'用户不喜欢香菜', slot_key:'food', importance:3, status:'active', superseded_by:null, count:1},
+    {id:4, type:'event',      content:'昨天加班到很晚', slot_key:'recent', importance:2, status:'active', superseded_by:null, count:1},
+    {id:5, type:'preference', content:'用户喜欢咖啡（早期说法）', slot_key:'food', importance:2, status:'superseded', superseded_by:1, count:1},
+  ],
+  trace: [
+    {turn_id: 1001, at: '2024-09-18 09:30', input: '你今天心情怎么样？', output: '收到，心情还不错～'},
+    {turn_id: 1002, at: '2024-09-18 09:31', input: '我喜欢咖啡',         output: '好的，已经记住了'},
+    {turn_id: 1003, at: '2024-09-18 09:32', input: '北京天气怎么样',     output: '让我查一下...'},
+  ],
+  traceDetail: {
+    1001: {turn_id:1001, started_at:'2024-09-18 09:30:00', input:'你今天心情怎么样？', output:'收到，心情还不错～',
+      context_snapshot:{recall:[], slots:{'food':'用户喜欢咖啡'}, persona:'Nova'},
+      decisions:[{tool_calls:[{name:'express_mood', args:{mood:0.7}}]}],
+      tool_results:[{tool:'express_mood', status:'ok', result:{mood:0.7}}],
+      state_changes:{mood:{from:0.6,to:0.7}},
+    },
+  },
+  nextTraceId: 1004,
+  nextMemId: 6,
+};
+
+function mockJsonResponse(data, status=200) {
+  return new Response(JSON.stringify(data), {
+    status,
+    headers: {'Content-Type': 'application/json'},
+  });
+}
+
+// 把一段文本切成流式小片（与后端 _chunk_text 效果一致）
+function splitForStream(text, size = 4) {
+  const out = []; let buf = '';
+  for (const ch of String(text || '')) {
+    buf += ch;
+    if (buf.length >= size || '。！？；，、\n'.includes(ch)) { out.push(buf); buf = ''; }
+  }
+  if (buf) out.push(buf);
+  return out;
+}
+
+// ============================================================
+// Mock 对话引擎：和后端 StubLLM 保持同一套「温柔、体贴、有记忆」的风格
+// ============================================================
+const MOCK_LOW_WORDS  = ['难过','伤心','累','压力','焦虑','崩溃','孤独','委屈','想哭','不开心','emo','郁闷','烦','生气','气死','糟糕','倒霉','害怕','担心','无助','迷茫','疲惫','撑不住','难受','低落'];
+const MOCK_HIGH_WORDS = ['开心','高兴','太好了','好棒','太棒','厉害','哈哈','嘿嘿','爽','兴奋','顺利','惊喜','感动','满足','放松','期待','幸福','真好','赞'];
+
+function mockPick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
+
+function mockHumanize(s) {
+  return String(s || '').replace(/^用户/, '你').replace(/用户/g, '你').replace(/^我/, '你');
+}
+
+function mockMoodText(m) {
+  if (m >= 0.8) return '很开心';
+  if (m >= 0.5) return '不错';
+  if (m >= 0.3) return '一般';
+  if (m >= 0.15) return '低落';
+  return '很糟';
+}
+
+// 找一条和当前话题相关的记忆；text 为空时取第一条（用于问候）
+function mockPickMemory(text) {
+  const actives = mockDB.memories.filter(m => m.status === 'active');
+  if (!actives.length) return null;
+  if (text) {
+    for (const m of actives) {
+      const toks = m.content.match(/[\u4e00-\u9fa5A-Za-z]{2,}/g) || [];
+      if (toks.some(k => text.includes(k))) return mockHumanize(m.content);
+    }
+    return null;
+  }
+  return mockHumanize(actives[0].content);
+}
+
+// 模拟一条 chat 流式回复（逐事件推送，和真实后端节奏一致）
+async function mockChatStream(text) {
+  const encoder = new TextEncoder();
+  const events = [];
+  const push = (event, data) => { events.push({event, data}); };
+
+  const turnId = mockDB.nextTraceId++;
+  const t = String(text || '').trim();
+  let mood = mockDB.state.emotion.mood;
+
+  // 按心情分档的开场白：心情不同，说话的感觉也不同
+  const openers = mood >= 0.7
+    ? ['嗯，我在呀。', '我在呢，你说～', '嗯嗯，我听着呢。']
+    : (mood >= 0.45 ? ['嗯，我在。', '我在听。', '嗯，你说。'] : ['……我在。', '嗯，我在这儿。', '我在，你说吧。']);
+  const opener = mockPick(openers);
+
+  const isLow  = MOCK_LOW_WORDS.some(w => t.includes(w));
+  const isHigh = MOCK_HIGH_WORDS.some(w => t.includes(w));
+
+  // 决定 mock 的回复内容
+  let reply, tools = [];
+  const mLike = t.match(/我喜欢[，,\s]*([^\s。,.!?？!，、]+)/);
+  const mDis  = t.match(/我(?:不喜欢|讨厌|受不了)[，,\s]*([^\s。,.!?？!，、]+)/);
+  const mName = t.match(/我(?:叫|的名字是|名字叫)[，,\s]*([^\s。,.!?？!，、]{1,12})/);
+
+  if (/天气/.test(t)) {
+    reply = '北京今天多云转晴，22°C～28°C，空气质量不错。出门记得看看天，别着凉了。';
+    tools = [{tool:'query_weather', args:{city:'北京'}, result:{temp:'22-28°C', cond:'多云转晴'}, status:'ok'}];
+  } else if (/忘掉|别记|删掉/.test(t)) {
+    const kw = t.replace(/忘掉|别记|删掉/g, '').replace(/[吧了啊呀哦嘛呢。！？!?]+$/, '').trim();
+    const hit = mockDB.memories.filter(m => m.status === 'active' && m.content.includes(kw));
+    hit.forEach(m => { m.status = 'forgotten'; });
+    reply = hit.length ? `好，关于「${kw}」的记忆我放下了。` : `我找了一圈，没有关于「${kw}」的记忆。`;
+    tools = [{tool:'forget', args:{keyword:kw}, result:{forgotten_count:hit.length}, status:'ok'}];
+  } else if (/提醒/.test(t)) {
+    reply = `好，我记着了——${t}。到点我会来叫你的。`;
+    tools = [{tool:'set_reminder', args:{note:t}, result:{status:'scheduled'}, status:'ok'}];
+  } else if (/你(今天|现在)?(的)?(心情|感觉|状态)|你还好吗/.test(t)) {
+    const state = mood >= 0.7 ? '挺好的，有点雀跃' : (mood >= 0.45 ? '挺好的，安安静静的' : '有点安静，不过没事');
+    reply = `我现在心情${state}。不过比起我自己，我更想知道你今天过得怎么样。`;
+    tools = [{tool:'express_mood', args:{}, result:{mood}, status:'ok'}];
+  } else if (mName) {
+    reply = mockPick([`嗯，${mName[1]}，我记住了。以后就这么叫你。`, `好，${mName[1]}。这个名字我收下了。`]);
+    mockDB.memories.unshift({id: mockDB.nextMemId++, type:'identity', content:`用户叫${mName[1]}`,
+      slot_key:'user.name', importance:5, status:'active', superseded_by:null, count:1});
+  } else if (mLike) {
+    const obj = mLike[1] === '你' ? '我' : mLike[1];
+    reply = mockPick([`嗯，我记下了——你喜欢${obj}。以后聊到这儿我会想起来的。`, `好呀，你喜欢${obj}，我记住了。`]);
+    mockDB.memories.unshift({id: mockDB.nextMemId++, type:'preference', content:`用户喜欢${obj}`,
+      slot_key:`preference:${obj}`, importance:4, status:'active', superseded_by:null, count:1});
+    tools = [{tool:'remember', args:{content:`用户喜欢${obj}`}, result:{status:'ok'}, status:'ok'}];
+  } else if (mDis) {
+    const obj = mDis[1] === '你' ? '我' : mDis[1];
+    reply = mockPick([`嗯，我记住了——你不喜欢${obj}。以后我会留意的。`, `好，${obj}这个我记下了，不会忘。`]);
+    mockDB.memories.unshift({id: mockDB.nextMemId++, type:'preference', content:`用户不喜欢${obj}`,
+      slot_key:`dislike:${obj}`, importance:4, status:'active', superseded_by:null, count:1});
+  } else if (isLow) {
+    reply = opener + mockPick([
+      '听起来你已经撑了很久了。这会儿什么都不用做，靠一会儿就好，我陪着你。',
+      '难过就难过吧，不用急着好起来。我陪你待一会儿。',
+      '我在的，你不是一个人。想说什么都可以，我听着。',
+      '那种悬着的感觉我知道，很难受。我陪着你，慢慢来。',
+    ]);
+  } else if (isHigh) {
+    reply = mockPick(['看你这么开心，我也跟着高兴起来了。', '哈哈，这份好心情我收到了。', '真好呀，这样的时刻值得多待一会儿。']);
+  } else if (/谢谢|感谢|多谢|辛苦你/.test(t)) {
+    reply = mockPick(['不用谢呀，能陪着你做点事，我挺开心的。', '嗯，别客气。你愿意跟我说，我就很高兴了。', '这点小事，不用放在心上。']);
+  } else if (/对不起|抱歉|不好意思/.test(t)) {
+    reply = mockPick(['没关系的，真的。你不用为这个道歉。', '别放在心上，我一点都没介意。', '嗯，我懂的。这没什么的。']);
+  } else if (/^(你好|您好|嗨|哈喽|hi|hello|早上好|早安|中午好|下午好|晚上好|在吗|在么)/i.test(t)) {
+    const mem = mockPickMemory(null);
+    reply = mockPick(['嗯，我在。今天过得怎么样？', '嗨，我在呢。今天还好吗？', '我在呀。想聊点什么都可以。']);
+    if (mem) reply += `对了，我还记得${mem}，最近还好吗？`;
+  } else if (/再见|拜拜|晚安|先这样|下次聊|我走了/.test(t)) {
+    reply = mockPick(['好，那你先去忙。我在这儿，随时回来找我。', '嗯，晚安。今天辛苦了，好好休息。', '好呀，那下次再聊。我一直都在的。']);
+  } else if (/[？?]$/.test(t) || /为什么|怎么|如何|是不是|能不能|什么是/.test(t)) {
+    reply = mockPick(['这个我可能说不太好，不过我很想听听你是怎么想的。', '嗯……我一时想不到特别好的答案。你愿意多跟我说说吗？', '我不太确定，但我想知道这件事对你来说是什么样的。']);
+  } else {
+    const mem = mockPickMemory(t);
+    reply = mem
+      ? `${opener}这让我想起你之前说过${mem}。你接着说，我听着。`
+      : `${opener}${mockPick(['你接着说，我听着。', '嗯，然后呢？', '想聊什么都可以。'])}`;
+  }
+
+  // 情绪随对话起伏（和后端 EmotionAnalyzer 一致：正向 +0.08，负向 -0.08）
+  if (isLow)       mood = Math.max(0.0, mood - 0.08);
+  else if (isHigh) mood = Math.min(1.0, mood + 0.08);
+  mockDB.state.emotion.mood = Math.round(mood * 100) / 100;
+  mockDB.state.mood_text = mockMoodText(mockDB.state.emotion.mood);
+
+  // 记录到 mock trace
+  mockDB.trace.unshift({turn_id: turnId, at: new Date().toISOString().slice(0,16).replace('T',' '),
+                        input: text, output: reply});
+  if (!mockDB.traceDetail[turnId]) {
+    mockDB.traceDetail[turnId] = {
+      turn_id: turnId, started_at: new Date().toISOString(), input: text, output: reply,
+      context_snapshot: {recall: [], slots: {}, persona: 'Nova'},
+      decisions: tools.length ? [{tool_calls: tools.map(t=>({name:t.tool, args:t.args||{}}))}] : [],
+      tool_results: tools, state_changes: {},
+    };
+  }
+
+  // 组装事件序列：stage → 工具步骤 → 文本分片 → done
+  push('stage', {stage: 'recalling'});
+  push('stage', {stage: 'thinking'});
+  for (const t of tools) {
+    push('tool', {phase: 'start',  name: t.tool, args: t.args || {}});
+    push('tool', {phase: 'result', name: t.tool, args: t.args || {},
+                  result: t.result, status: t.status || 'ok'});
+  }
+  for (const piece of splitForStream(reply)) push('delta', {text: piece});
+  push('state', {emotion: mockDB.state.emotion, state_changes: []});
+  push('done', {turn_id: turnId, output: reply, tool_results: tools});
+
+  const stream = new ReadableStream({
+    async start(controller) {
+      for (const ev of events) {
+        controller.enqueue(encoder.encode(`event: ${ev.event}\ndata: ${JSON.stringify(ev.data)}\n\n`));
+        await new Promise(r => setTimeout(r, ev.event === 'delta' ? 45 : 140));
+      }
+      controller.close();
+    }
+  });
+  return new Response(stream, {headers: {'Content-Type': 'text/event-stream'}});
+}
+
+// 路由：URL → mock 响应
+async function mockRoute(url, opts) {
+  const u = String(url);
+  const method = (opts && opts.method) || 'GET';
+
+  if (u.includes('/api/state'))         return mockJsonResponse(mockDB.state);
+  // 新会话：演示模式下清空 mock 的记录（可选连记忆一起清）
+  if (u.includes('/api/session/new')) {
+    let resetMem = false;
+    try { resetMem = JSON.parse((opts && opts.body) || '{}').reset_memories === true; } catch (e) {}
+    const cleared = {conversations: 0, summaries: 0, trace: mockDB.trace.length, memories: mockDB.memories.length};
+    mockDB.trace = []; mockDB.traceDetail = {}; mockDB.nextTraceId = 1001;
+    if (resetMem) { mockDB.memories = []; }
+    return mockJsonResponse({ok: true, backup: '(演示模式无备份)', memories_cleared: resetMem, cleared});
+  }
+  if (u.includes('/api/memories/search')) {
+    const q = new URL(u, location.href).searchParams.get('q') || '';
+    const results = mockDB.memories.filter(m => m.content.includes(q) || m.type.includes(q));
+    return mockJsonResponse({results});
+  }
+  if (u.match(/\/api\/memories\/?(\?|$)/)) {
+    // 前端期望 {active, superseded, forgotten} 三个分组
+    const grouped = {
+      active: mockDB.memories.filter(m => m.status === 'active'),
+      superseded: mockDB.memories.filter(m => m.status === 'superseded'),
+      forgotten: mockDB.memories.filter(m => m.status === 'forgotten'),
+    };
+    return mockJsonResponse(grouped);
+  }
+  if (u.includes('/api/trace/recent')) {
+    const lim = parseInt(new URL(u, location.href).searchParams.get('limit') || '20', 10);
+    return mockJsonResponse(mockDB.trace.slice(0, lim));
+  }
+  const detailMatch = u.match(/\/api\/trace\/(\d+)/);
+  if (detailMatch) {
+    const id = parseInt(detailMatch[1], 10);
+    return mockJsonResponse(mockDB.traceDetail[id] || {error:'not found'},
+                            mockDB.traceDetail[id] ? 200 : 404);
+  }
+  if (u.includes('/chat/stream')) {
+    const body = JSON.parse(opts.body || '{}');
+    return mockChatStream(body.text || '');
+  }
+  // 学科列表：Mock 模式返回兜底列表，保证选择器可用
+  if (u.includes('/api/subjects')) {
+    return mockJsonResponse({subjects: SUBJECT_FALLBACK});
+  }
+  // 语音识别：Mock 模式下无后端，恒为未就绪（前端会隐藏麦克风按钮）
+  if (u.includes('/api/asr/status')) {
+    return mockJsonResponse({ready: false, engine: 'mock', model: 'mock',
+                             reason: 'Mock 模式无后端，语音功能不可用'});
+  }
+  // 默认 404
+  return mockJsonResponse({error: 'mock route not found: ' + u}, 404);
+}
+
+// file:// 打开又要连真实后端时，把 /api/xxx 这类相对路径补全成 http://127.0.0.1:8000/api/xxx
+function resolveUrl(url) {
+  const u = String(url);
+  if (/^https?:\/\//i.test(u)) return u;
+  if (IS_FILE) return API_BASE + (u.startsWith('/') ? u : '/' + u);
+  return u;
+}
+
+// 拦截 fetch
+const _origFetch = window.fetch.bind(window);
+window.fetch = async function(url, opts) {
+  if (!USE_MOCK) return _origFetch(resolveUrl(url), opts);
+  return mockRoute(url, opts);
+};
+
+// 拦截 EventSource
+const _OrigES = window.EventSource;
+window.EventSource = function(url, init) {
+  if (!USE_MOCK) return new _OrigES(resolveUrl(url), init);
+  // 模拟一个最小 EventSource：每秒发个 ping，每 6 秒发个 tool / state 假装有事件
+  const handlers = {};
+  let interval = null;
+  const es = {
+    readyState: 1,
+    close() { es.readyState = 3; if (interval) clearInterval(interval); },
+    addEventListener(name, cb) { (handlers[name] = handlers[name] || []).push(cb); },
+    removeEventListener(name, cb) {
+      const arr = handlers[name]; if (!arr) return;
+      const i = arr.indexOf(cb); if (i >= 0) arr.splice(i, 1);
+    },
+    set onerror(fn)  { this._onerror  = fn; },
+    set onmessage(fn){ this._onmessage = fn; },
+    set onopen(fn)   { this._onopen   = fn; },
+  };
+  setTimeout(() => { if (es._onopen) es._onopen(); }, 50);
+  interval = setInterval(() => {
+    if (es.readyState !== 1) return;
+    // ping 保活
+    (handlers['ping'] || []).forEach(cb => cb({data: '{}'}));
+    // 偶发个 tool 事件让侧栏不空
+    if (Math.random() < 0.3) {
+      const ev = {kind:'tool', tool:'recall_memory', args:{q:'mock'}, result:{hits:2}, status:'ok'};
+      (handlers['tool'] || []).forEach(cb => cb({data: JSON.stringify(ev)}));
+    }
+  }, 6000);
+  return es;
+};
+
+// 探测后端：http 模式默认探；file 模式只在被强制（?real=1 / 手动连接）时探
+async function probeBackend(showOkBanner = false) {
+  const ctrl = new AbortController();
+  const tid = setTimeout(() => ctrl.abort(), 1500);
+  try {
+    const r = await _origFetch(resolveUrl('/api/state'), { signal: ctrl.signal });
+    clearTimeout(tid);
+    if (r.ok) {
+      USE_MOCK = false;
+      document.body.classList.remove('mock-mode');
+      if (showOkBanner || FORCE_REAL) showRealBanner(); else hideMockBanner();
+      return true;
+    }
+  } catch (e) { clearTimeout(tid); }
+  USE_MOCK = true;
+  // 乐观连真实后端时面板可能已按真后端渲染过一轮，失败后要用 mock 数据重刷
+  setTimeout(() => {
+    try { refreshEmotionFromServer(); refreshMemories(); refreshTraceList(); } catch (e) {}
+  }, 0);
+  if (FORCE_REAL) showConnErrBanner();       // 明确要求连真实后端却连不上 → 报错横幅
+  else showMockBanner(IS_FILE ? '直接双击 HTML 打开' : '未检测到后端');
+  return false;
+}
+
+if (!USE_MOCK || FORCE_REAL) probeBackend(FORCE_REAL);
+else showMockBanner(IS_FILE ? '直接双击 HTML 打开' : '未检测到后端');
+
+// ============================================================
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+const messagesEl = $('#messages');
+let emptyState = $('#empty-state');   // 新会话清屏后会重建空状态，故用 let
+const indicator = $('#indicator');
+const stageText = $('#stage-text');
+const proactiveEl = $('#proactive');
+const turnCounter = $('#turn-counter');
+const CIRCUMFERENCE = 389.6;
+let turnCount = 0;
+
+function escape(s) { return String(s).replace(/[<>&"]/g, c => ({'<':'&lt;','>':'&gt;','&':'&amp;','"':'&quot;'})[c]); }
+function moodText(m) {
+  if (m >= 0.8) return '很开心';
+  if (m >= 0.5) return '不错';
+  if (m >= 0.3) return '一般';
+  if (m >= 0.15) return '低落';
+  return '很糟';
+}
+function moodEmoji(m) {
+  if (m >= 0.8) return '😄';
+  if (m >= 0.5) return '🙂';
+  if (m >= 0.3) return '😐';
+  if (m >= 0.15) return '😟';
+  return '😢';
+}
+
+// ============ 情绪立绘：mood 分 4 档，每档对应一张图 ============
+// ============================================================
+// 心情表情系统 v2：6 档表情 + 动态衔接（双层交叉溶解转场）
+// ------------------------------------------------------------
+// 【2026-10-01】在"还原立绘"基础上升级：
+//   1) 心情分 6 档（比旧 4 档细），每档一张透明立绘，部分档叠加小贴纸；
+//   2) 换表情不再是"啪"地硬切：双层立绘交叉溶解 + 微缩放落位（柔光溶解）；
+//      "超开心"档转场时额外飘一圈星尘粒子；
+//   3) 情绪突变跨多档时逐级过渡（每 190ms 走一档），像动漫里的情绪变化过程；
+//   4) 氛围滤镜：立绘明暗/饱和/冷暖色随 mood 连续变化（不换图也在动）；
+//   5) 眨眼眼皮坐标按每张图单独校准（EYES 表）。
+// ★ 想调手感：档位边界改 MOOD_TIERS、眼皮改 EYES、节奏改 M_DUR / M_STEP。
+// ============================================================
+const IMG_BY_KEY = {
+  taffy:   '/taffy.png',
+  happy:   '/emotions/emotion-happy.png',
+  worried: '/emotions/emotion-worried.png',
+  angry:   '/emotions/emotion-angry.png',
+};
+// min = 这档的最低 mood（从高到低排；数组顺序即心情从高到低，逐级过渡依赖它）
+const MOOD_TIERS = [
+  { key:'great',  name:'超开心', min:0.85, img:'happy',   fx:'hearts', fxPos:'left:56%;top:-2%' },
+  { key:'good',   name:'开心',   min:0.70, img:'happy',   fx:null },
+  { key:'calm',   name:'平静',   min:0.52, img:'taffy',   fx:null },
+  { key:'uneasy', name:'不安',   min:0.35, img:'worried', fx:null },
+  { key:'down',   name:'低落',   min:0.18, img:'worried', fx:'tear',  fxPos:'left:40%;top:14.5%' },
+  { key:'awful',  name:'很糟',   min:0.00, img:'angry',   fx:'anger', fxPos:'left:60%;top:4.5%' },
+];
+// 精力耗尽时的特殊档（与心情无关）
+const TIRED_TIER = { key:'tired', name:'累了', img:'taffy', fx:'zzz', fxPos:'left:57%;top:2.5%' };
+// 眨眼眼皮坐标 [left, top, width, height]（占立绘框百分比）
+// taffy 是当初手工校准的基准；其余三张按瞳孔检测出的偏移量平移得到
+const EYES = {
+  taffy:   { L:[30.8,13.1,8.6,2.8], R:[47.2,13.1,8.4,2.6] },
+  happy:   { L:[30.9,13.5,8.6,2.8], R:[47.9,13.5,8.4,2.6] },
+  worried: { L:[31.0,13.4,8.6,2.8], R:[46.7,13.4,8.4,2.6] },
+  angry:   { L:[30.7,13.7,8.6,2.8], R:[47.8,13.7,8.4,2.6] },
+};
+const M_DUR  = 460;   // 一次转场时长(ms)
+const M_STEP = 190;   // 逐级过渡时每档停留(ms)
+// 转场姿态：from = 新图起始态，to = 落位态，leave = 旧图退场态
+const M_SOFT = { from: 'scale(1.035) translateY(8px)',  to: 'scale(1) translateY(0)', leave: 'scale(0.975) translateY(-6px)' };
+const M_STAR = { from: 'scale(1.02)  translateY(6px)',  to: 'scale(1) translateY(0)', leave: 'scale(0.975) translateY(-6px)' };
+
+// 淡入淡出换图（仅左上小头像用，小图不需要华丽转场）
+function fadeSwapImg(img, src) {
+  if (!img) return;
+  if (img.getAttribute('src') === src) return;   // 同一档不重复切换
+  img.style.opacity = '0';
+  setTimeout(() => {
+    img.setAttribute('src', src);
+    const reveal = () => { img.style.opacity = ''; };
+    if (img.complete && img.naturalWidth) reveal();
+    else {
+      img.addEventListener('load',  reveal, {once: true});
+      img.addEventListener('error', reveal, {once: true});
+    }
+  }, 350);
+}
+// 预加载全部表情图，第一次切档不用等网络
+Object.values(IMG_BY_KEY).forEach(src => { const i = new Image(); i.src = src; });
+
+// ============ 右下角立绘：双层交叉溶解引擎 ============
+// 注意：#mascot 在 script 之后才被浏览器解析，这里若同步 getElementById 会拿到 null，
+// 所以改成「惰性初始化」——第一次真正要用的时候再去拿元素（mInit）。
+let mascotRoot = null, mFront = null, mBack = null;
+let mInited = false;
+let mCurKey = 'calm';    // 当前显示的档 key
+let mCurIdx = 2;         // 当前档在 MOOD_TIERS 里的下标（初始 = 平静）
+let mTargetIdx = null;
+let mStepTimer = null;
+function mInit() {
+  if (mInited) return true;
+  mascotRoot = document.getElementById('mascot');
+  mFront = document.getElementById('m-layer-a');
+  mBack  = document.getElementById('m-layer-b');
+  mInited = !!(mascotRoot && mFront && mBack);
+  return mInited;
+}
+if (document.readyState !== 'loading') mInit();
+else document.addEventListener('DOMContentLoaded', mInit);
+
+// 氛围滤镜：心情好→偏亮偏暖，心情差→偏灰偏冷，连续变化
+function applyMoodAura(m) {
+  if (!mInit()) return;
+  const lerp = (a, b, t) => a + (b - a) * t;
+  mascotRoot.style.setProperty('--pb', lerp(0.82, 1.08, m).toFixed(3));
+  mascotRoot.style.setProperty('--ps', lerp(0.62, 1.18, m).toFixed(3));
+  mascotRoot.style.setProperty('--ph', lerp(-16, 0, m).toFixed(1) + 'deg');
+}
+// 按图设置该层眼皮坐标
+function applyEyes(layer, imgKey) {
+  if (!layer) return;
+  const e = EYES[imgKey] || EYES.taffy;
+  layer.style.setProperty('--el-x', e.L[0] + '%');
+  layer.style.setProperty('--el-y', e.L[1] + '%');
+  layer.style.setProperty('--el-w', e.L[2] + '%');
+  layer.style.setProperty('--el-h', e.L[3] + '%');
+  layer.style.setProperty('--er-x', e.R[0] + '%');
+  layer.style.setProperty('--er-y', e.R[1] + '%');
+  layer.style.setProperty('--er-w', e.R[2] + '%');
+  layer.style.setProperty('--er-h', e.R[3] + '%');
+}
+// 在层内搭建心情贴纸
+function buildMfx(layer, tier) {
+  const host = layer.querySelector('.m-fx');
+  if (!host) return;
+  host.innerHTML = '';
+  if (!tier.fx) return;
+  const s = document.createElement('span');
+  s.className = 'fx fx-' + tier.fx;
+  s.style.cssText = tier.fxPos || '';
+  s.innerHTML = tier.fx === 'hearts' ? '<span>💗</span><span>💗</span><span>💗</span>'
+              : tier.fx === 'tear'   ? '💧'
+              : tier.fx === 'anger'  ? '💢' : '💤';
+  host.appendChild(s);
+}
+// 星尘：一束光点从立绘脚下升起（超开心档转场专用）
+function burstSparks() {
+  const host = document.getElementById('m-sparks');
+  if (!host) return;
+  for (let i = 0; i < 14; i++) {
+    const s = document.createElement('i');
+    s.className = 'spark';
+    const sz = 4 + Math.random() * 8;
+    s.style.left = (14 + Math.random() * 72) + '%';
+    s.style.top = (46 + Math.random() * 46) + '%';
+    s.style.width = sz + 'px';
+    s.style.height = sz + 'px';
+    s.style.marginLeft = (-sz / 2) + 'px';
+    host.appendChild(s);
+    const anim = s.animate([
+      { transform: 'translateY(8px) scale(.3)',  opacity: 0 },
+      { transform: 'translateY(-16px) scale(1)', opacity: .95, offset: .26 },
+      { transform: 'translateY(-62px) scale(.45)', opacity: 0 }
+    ], { duration: 900 + Math.random() * 520, delay: Math.random() * 170, easing: 'cubic-bezier(.2,.6,.3,1)' });
+    anim.onfinish = () => s.remove();
+  }
+}
+// 核心：把画面切到某个档（双层交叉溶解）
+function mSwapTo(tier) {
+  if (!mInit() || mCurKey === tier.key) return;
+  mCurKey = tier.key;
+  const st = tier.key === 'great' ? M_STAR : M_SOFT;
+  const NB = mBack, OL = mFront;
+  const nimg = NB.querySelector('img');
+  applyEyes(NB, tier.img);
+  buildMfx(NB, tier);
+  const start = () => {
+    NB.style.transition = 'none';
+    NB.style.opacity = '0';
+    NB.style.transform = st.from;
+    void NB.offsetWidth;              // 强制样式落地，让过渡从"起点"开始
+    NB.style.transition = '';
+    NB.style.transform = st.to;       // 新层淡入 + 落位
+    NB.style.opacity = '1';
+    OL.style.transform = st.leave;    // 旧层淡出 + 退位
+    OL.style.opacity = '0';
+    mFront = NB; mBack = OL;
+    if (tier.key === 'great') burstSparks();
+  };
+  // 图没就绪就等加载完再开始（预加载后通常瞬间完成）
+  if (nimg.getAttribute('src') === IMG_BY_KEY[tier.img] && nimg.complete && nimg.naturalWidth) {
+    start();
+  } else {
+    nimg.addEventListener('load',  start, { once: true });
+    nimg.addEventListener('error', start, { once: true });
+    nimg.src = IMG_BY_KEY[tier.img];
+  }
+}
+// 逐级过渡：跨多档时每 190ms 走一档
+function mStepOnce() {
+  if (mCurIdx === mTargetIdx) { mStepTimer = null; return; }
+  mCurIdx += mTargetIdx > mCurIdx ? 1 : -1;
+  mSwapTo(MOOD_TIERS[mCurIdx]);
+  mStepTimer = (mCurIdx !== mTargetIdx) ? setTimeout(mStepOnce, M_STEP) : null;
+}
+function pickTier(mood, energy) {
+  if (energy !== undefined && energy !== null && energy < 0.25) return TIRED_TIER;
+  for (const t of MOOD_TIERS) if (mood >= t.min) return t;
+  return MOOD_TIERS[MOOD_TIERS.length - 1];
+}
+function mascotSetTarget(tier, mood) {
+  if (!mInit()) return;
+  applyMoodAura(mood);
+  if (tier.key === TIRED_TIER.key) {          // 累了档：直接切，不走逐级
+    if (mStepTimer) { clearTimeout(mStepTimer); mStepTimer = null; }
+    mSwapTo(tier);
+    return;
+  }
+  const idx = MOOD_TIERS.indexOf(tier);
+  if (mStepTimer) { mTargetIdx = idx; return; }  // 步进中：记下最新目标即可
+  if (idx === mCurIdx) return;
+  if (Math.abs(idx - mCurIdx) <= 1) {            // 相邻档：一次到位
+    mCurIdx = idx;
+    mSwapTo(MOOD_TIERS[idx]);
+  } else {                                       // 跨多档：逐级走，更有"过程感"
+    mTargetIdx = idx;
+    mStepTimer = setTimeout(mStepOnce, 30);
+  }
+}
+// 情绪变化时同步刷新两处人物形象（左上头像 + 右下大立绘）
+function refreshEmotionImages(mood, energy) {
+  const tier = pickTier(mood, energy);
+  fadeSwapImg(document.getElementById('avatar-img'), IMG_BY_KEY[tier.img]);
+  mascotSetTarget(tier, mood);
+}
+// 调试钩子：控制台里派发事件即可手动驱动表情（不影响正常功能）
+// 用法：document.dispatchEvent(new CustomEvent('mood-test', {detail:{mood:0.95, energy:0.8}}))
+document.addEventListener('mood-test', e => {
+  const d = e.detail || {};
+  refreshEmotionImages(d.mood, d.energy);
+});
+
+// ---------- 滚动辅助：用户手动往上翻时不强行拽回底部 ----------
+function nearBottom() {
+  return messagesEl.scrollHeight - messagesEl.scrollTop - messagesEl.clientHeight < 140;
+}
+function scrollToBottom(force) {
+  if (force || nearBottom()) messagesEl.scrollTop = messagesEl.scrollHeight;
+}
+
+function appendMsg(role, text, tools, mood) {
+  // 隐藏空状态
+  if (emptyState && emptyState.parentNode) emptyState.remove();
+  const div = document.createElement('div');
+  div.className = `msg ${role}`;
+  const r = document.createElement('div'); r.className = 'role';
+  const nameSpan = document.createElement('span');
+  nameSpan.className = 'name';
+  nameSpan.textContent = role === 'user' ? '你' : 'Nova';
+  r.appendChild(nameSpan);
+  if (role === 'agent' && mood !== undefined && mood !== null) {
+    const badge = document.createElement('span');
+    badge.className = 'mood-badge';
+    badge.innerHTML = `${moodEmoji(mood)} ${mood.toFixed(2)}`;
+    r.appendChild(badge);
+  }
+  div.appendChild(r);
+  if (role === 'agent') {
+    const steps = document.createElement('div'); steps.className = 'steps';
+    div.appendChild(steps);
+  }
+  const c = document.createElement('div'); c.className = 'content';
+  c.textContent = text || '(无回复)';
+  div.appendChild(c);
+  if (tools && tools.length) {
+    const det = document.createElement('details'); det.className = 'tools';
+    const sum = document.createElement('summary');
+    sum.textContent = `调用了 ${tools.length} 个工具 · 查看原始返回`;
+    det.appendChild(sum);
+    const pre = document.createElement('pre');
+    pre.textContent = JSON.stringify(tools, null, 2);
+    det.appendChild(pre);
+    div.appendChild(det);
+  }
+  messagesEl.appendChild(div);
+  scrollToBottom(true);
+  if (role === 'agent') {
+    turnCount++;
+    turnCounter.textContent = `${turnCount} turn${turnCount > 1 ? 's' : ''}`;
+  }
+  return div;
+}
+
+// ============ 流式气泡：直接把 Agent 的输出写进对话框 ============
+let activeBubble = null;      // 当前正在流式的气泡
+let activeTools = [];         // 本轮工具结果（done 时挂到气泡上）
+let streamDone = false;       // 流是否已结束（打字机据此收尾）
+
+function openAgentBubble() {
+  if (emptyState && emptyState.parentNode) emptyState.remove();
+  const div = document.createElement('div');
+  div.className = 'msg agent streaming';
+  const r = document.createElement('div'); r.className = 'role';
+  const nameSpan = document.createElement('span'); nameSpan.className = 'name';
+  nameSpan.textContent = 'Nova';
+  r.appendChild(nameSpan);
+  div.appendChild(r);
+  const steps = document.createElement('div'); steps.className = 'steps';
+  div.appendChild(steps);
+  const c = document.createElement('div'); c.className = 'content';
+  div.appendChild(c);
+  messagesEl.appendChild(div);
+  scrollToBottom(true);
+  activeBubble = div;
+  activeTools = [];
+  streamDone = false;
+  return div;
+}
+
+// 打字机：把收到的文本片平滑地吐到气泡里（也兼容"一次性收到整段"的情况）
+const typer = { el: null, buf: '', timer: null };
+function typeInto(el, chunk) {
+  typer.el = el;
+  typer.buf += chunk || '';
+  if (typer.timer) return;
+  typer.timer = setInterval(() => {
+    if (!typer.buf) {
+      if (streamDone) { clearInterval(typer.timer); typer.timer = null; }
+      return;
+    }
+    const take = typer.buf.length > 60 ? 4 : 1;   // 积压多时加速
+    typer.el.textContent += typer.buf.slice(0, take);
+    typer.buf = typer.buf.slice(take);
+    scrollToBottom(false);
+  }, 16);
+}
+
+// 气泡内的工具步骤
+function addToolStep(name, args) {
+  if (!activeBubble) return null;
+  const steps = activeBubble.querySelector('.steps');
+  const item = document.createElement('div');
+  item.className = 'step running';
+  const spin = document.createElement('span'); spin.className = 'spin';
+  const t = document.createElement('span'); t.className = 't'; t.textContent = name;
+  const a = document.createElement('span'); a.className = 'args';
+  a.textContent = JSON.stringify(args || {});
+  a.title = a.textContent;
+  const st = document.createElement('span'); st.className = 'state'; st.textContent = '调用中…';
+  item.append(spin, t, a, st);
+  steps.appendChild(item);
+  scrollToBottom(false);
+  return item;
+}
+function finishToolStep(name, result, status) {
+  if (!activeBubble) return;
+  const steps = activeBubble.querySelector('.steps');
+  const items = [...steps.querySelectorAll('.step.running')].filter(x => x.dataset.done !== '1');
+  const item = items.reverse().find(x => x.querySelector('.t').textContent === name) || items[0];
+  if (!item) return;
+  item.dataset.done = '1';
+  item.classList.remove('running');
+  item.classList.add(status === 'fail' ? 'fail' : 'done');
+  item.querySelector('.state').textContent = status === 'fail' ? '失败' : '完成';
+  const res = typeof result === 'string' ? result : JSON.stringify(result);
+  item.querySelector('.args').textContent = res && res.length > 60 ? res.slice(0, 60) + '…' : (res || '');
+  item.title = res || '';
+  scrollToBottom(false);
+}
+function finalizeBubble(mood, toolResults) {
+  if (!activeBubble) return;
+  const bubble = activeBubble;
+  bubble.classList.remove('streaming');
+  if (mood !== undefined && mood !== null && !bubble.querySelector('.mood-badge')) {
+    const badge = document.createElement('span');
+    badge.className = 'mood-badge';
+    badge.innerHTML = `${moodEmoji(mood)} ${mood.toFixed(2)}`;
+    bubble.querySelector('.role').appendChild(badge);
+  }
+  // 文本为空（模型只调了工具没说话）时兜底，别让气泡空着
+  const content = bubble.querySelector('.content');
+  if (!content.textContent.trim()) {
+    content.textContent = (toolResults && toolResults.length)
+      ? toolResults.map(t => `${t.tool || 'tool'} → ${JSON.stringify(t.result)}`).join('；')
+      : '(无回复)';
+  }
+  const tools = toolResults || activeTools || [];
+  if (tools.length) {
+    const det = document.createElement('details'); det.className = 'tools';
+    const sum = document.createElement('summary');
+    sum.textContent = `调用了 ${tools.length} 个工具 · 查看原始返回`;
+    det.appendChild(sum);
+    const pre = document.createElement('pre');
+    pre.textContent = JSON.stringify(tools, null, 2);
+    det.appendChild(pre);
+    bubble.appendChild(det);
+  }
+  turnCount++;
+  turnCounter.textContent = `${turnCount} turn${turnCount > 1 ? 's' : ''}`;
+  scrollToBottom(true);
+  activeBubble = null;
+}
+
+function showStage(text) { indicator.classList.add('show'); stageText.textContent = text; }
+function hideStage() { indicator.classList.remove('show'); }
+
+// ============ 侧栏 SSE 广播 ============
+const evtSource = new EventSource('/api/stream');
+evtSource.addEventListener('proactive', (e) => {
+  const ev = JSON.parse(e.data);
+  proactiveEl.textContent = '🔔 Nova 来提醒你：' + ev.msg;
+  proactiveEl.classList.add('show');
+  setTimeout(() => proactiveEl.classList.remove('show'), 8000);
+  appendMsg('agent', '🔔 ' + ev.msg, undefined, null);
+});
+evtSource.addEventListener('tool', () => {});
+evtSource.addEventListener('state', (e) => {
+  const ev = JSON.parse(e.data);
+  if (ev.emotion) refreshEmotion(ev.emotion);
+});
+evtSource.addEventListener('error', () => console.warn('SSE 断流，将自动重连'));
+
+// ============ 情绪面板 ============
+async function refreshEmotionFromServer() {
+  const r = await fetch('/api/state').then(r => r.json());
+  refreshEmotion(r.emotion);
+}
+function refreshEmotion(emo) {
+  window.lastEmotion = emo;
+  $('#mood-num').textContent = emo.mood.toFixed(2);
+  $('#mood-text').textContent = moodText(emo.mood);
+  // 颜色随情绪变化
+  const arc = $('#mood-arc');
+  const moodColor = emo.mood >= 0.5 ? 'var(--accent-2)' :
+                    emo.mood >= 0.3 ? 'var(--accent)' : 'var(--warn)';
+  arc.setAttribute('stroke', moodColor);
+  arc.style.color = moodColor;
+  arc.setAttribute('stroke-dashoffset', CIRCUMFERENCE * (1 - emo.mood));
+  $('#mood-v').textContent = emo.mood.toFixed(2);
+  $('#energy-v').textContent = emo.energy.toFixed(2);
+  $('#stress-v').textContent = emo.stress.toFixed(2);
+  $('#mood-fill').style.width = (emo.mood * 100) + '%';
+  $('#energy-fill').style.width = (emo.energy * 100) + '%';
+  $('#stress-fill').style.width = (emo.stress * 100) + '%';
+  // 人物形象随情绪切换（头像 + 立绘；energy 用于"累了"特殊档）
+  refreshEmotionImages(emo.mood, emo.energy);
+}
+refreshEmotionFromServer();
+
+// ============ 记忆面板 ============
+async function refreshMemories() {
+  const r = await fetch('/api/memories').then(r => r.json());
+  const list = $('#mem-list'); list.innerHTML = '';
+  const sections = [
+    {title: 'Active', items: r.active, cls: ''},
+    {title: 'Superseded', items: r.superseded, cls: 'status-superseded'},
+    {title: 'Forgotten', items: r.forgotten, cls: 'status-forgotten'},
+  ];
+  for (const s of sections) {
+    if (!s.items.length) continue;
+    const sec = document.createElement('div'); sec.className = 'mem-section';
+    const h = document.createElement('h3');
+    const titleText = document.createElement('span');
+    titleText.textContent = s.title;
+    h.appendChild(titleText);
+    const count = document.createElement('span');
+    count.className = 'count';
+    count.textContent = s.items.length;
+    h.appendChild(count);
+    sec.appendChild(h);
+    for (const m of s.items) {
+      const it = document.createElement('div');
+      it.className = 'mem-item ' + s.cls;
+      it.innerHTML = `
+        <div class="content">${escape(m.content)}</div>
+        <div class="meta">
+          <span class="badge">${m.type}</span>
+          ${m.slot_key ? `<span class="badge">slot: ${escape(m.slot_key)}</span>` : ''}
+          <span class="badge good">imp ${m.importance.toFixed(2)}</span>
+          ${m.superseded_by ? `<span class="badge bad">→ ${escape(m.superseded_by)}</span>` : ''}
+        </div>`;
+      sec.appendChild(it);
+    }
+    list.appendChild(sec);
+  }
+  // 新会话清空后：给一句占位说明，避免右侧看起来"坏了"
+  if (!r.active.length && !r.superseded.length && !r.forgotten.length) {
+    const e = document.createElement('div');
+    e.style.cssText = 'text-align:center;color:var(--text-faint);font-size:12px;padding:20px;line-height:1.7;';
+    e.textContent = '暂无记忆 —— 新会话开始后，Nova 会重新慢慢认识你';
+    list.appendChild(e);
+  }
+}
+$('#mem-search').addEventListener('input', async (e) => {
+  const q = e.target.value.trim();
+  if (!q) return refreshMemories();
+  const r = await fetch('/api/memories/search?q=' + encodeURIComponent(q)).then(r => r.json());
+  const list = $('#mem-list'); list.innerHTML = '';
+  const sec = document.createElement('div'); sec.className = 'mem-section';
+  const h = document.createElement('h3');
+  const t = document.createElement('span'); t.textContent = `搜索: "${q}"`; h.appendChild(t);
+  const count = document.createElement('span'); count.className = 'count'; count.textContent = r.results.length; h.appendChild(count);
+  sec.appendChild(h);
+  if (!r.results.length) {
+    const empty = document.createElement('div');
+    empty.style.cssText = 'text-align:center;color:var(--text-faint);font-size:12px;padding:20px;';
+    empty.textContent = '没有匹配的记忆';
+    sec.appendChild(empty);
+  }
+  for (const m of r.results) {
+    const it = document.createElement('div'); it.className = 'mem-item';
+    it.innerHTML = `<div class="content">${escape(m.content)}</div>
+      <div class="meta"><span class="badge">${m.type}</span>
+      ${m.slot_key?`<span class="badge">slot: ${escape(m.slot_key)}</span>`:''}
+      <span class="badge good">imp ${m.importance.toFixed(2)}</span></div>`;
+    sec.appendChild(it);
+  }
+  list.appendChild(sec);
+});
+refreshMemories();
+
+// ============ Trace 侧栏 ============
+async function refreshTraceList(activeId) {
+  const rows = await fetch('/api/trace/recent?limit=20').then(r => r.json());
+  const list = $('#trace-list'); list.innerHTML = '';
+  for (const r of rows) {
+    const row = document.createElement('div');
+    row.className = 'trace-row' + (r.turn_id === activeId ? ' active' : '');
+    row.dataset.id = r.turn_id;
+    row.innerHTML = `<div class="id">#${r.turn_id} · ${r.at.substring(11, 19)}</div>
+                     <div class="input">${escape(r.input.slice(0, 60))}</div>`;
+    row.onclick = () => loadTrace(r.turn_id);
+    list.appendChild(row);
+  }
+}
+async function loadTrace(turn_id) {
+  const t = await fetch('/api/trace/' + turn_id).then(r => r.json());
+  const d = $('#trace-detail'); d.classList.add('show');
+  const mems = t.context_snapshot?.memories_used || [];
+  const tools = (t.tool_results || []).map(r => r.tool);
+  const stateChanges = t.state_changes || [];
+  d.innerHTML = `
+    <h4>① 它看到了什么 (context_snapshot)</h4>
+    <pre>${escape(JSON.stringify(t.context_snapshot, null, 2))}</pre>
+    <h4>② 它记起了什么 (memories_used)</h4>
+    <ul class="qa-list">${mems.length ? mems.map(m => `<li>${escape(m)}</li>`).join('') : '<li>(本轮无记忆召回)</li>'}</ul>
+    <h4>③ 它调用了什么工具 (tool_results)</h4>
+    <pre>${escape(JSON.stringify(t.tool_results, null, 2))}</pre>
+    <h4>④ 状态如何变化 (state_changes)</h4>
+    <pre>${escape(JSON.stringify(stateChanges, null, 2))}</pre>
+    <h4>输出</h4>
+    <pre>${escape(t.output || '')}</pre>
+  `;
+  refreshTraceList(turn_id);
+}
+refreshTraceList();
+
+// ============ Tab 切换 ============
+$$('.tab').forEach(t => {
+  t.onclick = () => {
+    $$('.tab').forEach(x => x.classList.remove('active'));
+    $$('.tab-body').forEach(x => x.classList.remove('active'));
+    t.classList.add('active');
+    $('#tab-' + t.dataset.tab).classList.add('active');
+  };
+});
+
+// ============ 新会话：清空聊天记录（可选同时清空长期记忆） ============
+// 后端接口 POST /api/session/new  body: {reset_memories: bool}
+// 清空前服务端会自动备份到 backups/；人设与情绪保留。
+function clearChatArea() {
+  messagesEl.querySelectorAll('.msg').forEach(n => n.remove());
+  if (proactiveEl) { proactiveEl.classList.remove('show'); proactiveEl.textContent = ''; }
+  if (activeBubble) activeBubble = null;
+  activeTools = [];
+  if (emptyState && !emptyState.parentNode) messagesEl.appendChild(emptyState);  // 复原空状态卡
+  turnCount = 0;
+  if (turnCounter) turnCounter.textContent = '0 turns';
+  scrollToBottom(true);
+}
+
+function openNewSessionDialog() {
+  const overlay = document.createElement('div');
+  overlay.className = 'ns-overlay';
+  overlay.innerHTML = `
+    <div class="ns-dialog" role="dialog" aria-modal="true" aria-label="开启全新会话">
+      <h3><span>🆕</span> 开启全新会话</h3>
+      <p class="ns-desc">
+        将清空当前的<b>全部聊天记录</b>（对话原文、摘要、Trace），Nova 会像刚见面一样开始新的一段对话。
+      </p>
+      <label class="ns-opt">
+        <input type="checkbox" id="ns-reset-mem">
+        <span>
+          <span class="t">同时清空长期记忆</span>
+          <span class="d">勾选后，Nova 会忘记此前记住的偏好与事实（人设和情绪仍保留）；不勾选则继续沿用旧记忆。</span>
+        </span>
+      </label>
+      <div class="ns-note">
+        <span>💾</span>
+        <span>清空前会自动把当前数据备份到 <code>backups/</code> 目录，随时可以找回。</span>
+      </div>
+      <div class="ns-actions">
+        <button type="button" class="ns-cancel">取消</button>
+        <button type="button" class="ns-confirm">开始新会话</button>
+      </div>
+    </div>`;
+  document.body.appendChild(overlay);
+  requestAnimationFrame(() => overlay.classList.add('show'));
+
+  const close = () => {
+    overlay.classList.remove('show');
+    setTimeout(() => overlay.remove(), 240);
+  };
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('.ns-cancel').addEventListener('click', close);
+
+  const okBtn = overlay.querySelector('.ns-confirm');
+  okBtn.addEventListener('click', async () => {
+    const resetMem = overlay.querySelector('#ns-reset-mem').checked;
+    okBtn.disabled = true; okBtn.textContent = '处理中…';
+    try {
+      const r = await fetch('/api/session/new', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({reset_memories: resetMem}),
+      });
+      const data = await r.json().catch(() => ({}));
+      if (!r.ok) throw new Error(data.error || ('HTTP ' + r.status));
+
+      // 通话中先挂断，避免旧的语音状态残留
+      const callBar = $('#call-bar');
+      if (callBar && callBar.classList.contains('show')) {
+        const hang = $('#call-hangup');
+        if (hang) hang.click();
+      }
+      clearChatArea();
+      try { refreshMemories(); refreshTraceList(); refreshEmotionFromServer(); } catch (e) { /* 非致命 */ }
+      close();
+      console.log('[新会话] 已清空:', data.cleared, '备份:', data.backup);
+    } catch (err) {
+      okBtn.disabled = false; okBtn.textContent = '开始新会话';
+      alert('开启新会话失败：' + (err && err.message ? err.message : err));
+    }
+  });
+}
+
+const newSessionBtn = $('#new-session-btn');
+if (newSessionBtn) newSessionBtn.addEventListener('click', openNewSessionDialog);
+
+// ============ 空状态快捷按钮 ============
+document.querySelectorAll('.empty-state .examples button').forEach(btn => {
+  btn.addEventListener('click', () => {
+    $('#input').value = btn.dataset.q;
+    $('#chat-form').dispatchEvent(new Event('submit'));
+  });
+});
+
+// ============ 发送对话 ============
+// 注意：必须精确定位「发送」按钮。原先写成 $('#chat-form button')，
+// 而 querySelector 返回的是表单里【第一个】button —— 也就是麦克风按钮，
+// 导致 sendBtn === micBtn。当语音未就绪时 micInit() 会把它 disabled，
+// 于是发送逻辑里 `if (sendBtn.disabled) return` 永远成立，消息发不出去。
+const sendBtn = $('#send-btn');
+$('#chat-form').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const text = $('#input').value.trim();
+  if (!text || sendBtn.disabled) return;
+  appendMsg('user', text);
+  $('#input').value = '';
+  sendBtn.disabled = true;
+  showStage('Nova 在想');
+  openAgentBubble();   // 立刻占位：回答直接写在这个气泡里
+
+  try {
+    const resp = await fetch('/chat/stream', {
+      method: 'POST', headers: {'Content-Type': 'application/json'},
+      body: JSON.stringify({text, subject: currentSubject()}),
+    });
+    const reader = resp.body.getReader();
+    const decoder = new TextDecoder();
+    let buffer = '';
+    while (true) {
+      const {done, value} = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, {stream: true});
+      // 关键：sse-starlette 用 \r\n\r\n 分帧，必须同时兼容 \n\n，否则整条流会黏成一坨
+      const events = buffer.split(/\r?\n\r?\n/);
+      buffer = events.pop();
+      for (const ev of events) parseAndDispatch(ev);
+    }
+    if (buffer.trim()) parseAndDispatch(buffer);
+  } catch (e) {
+    if (activeBubble) activeBubble.querySelector('.content').textContent = '⚠️ 出错了：' + e.message;
+    else appendMsg('agent', '⚠️ 出错了：' + e.message);
+  } finally {
+    hideStage();
+    streamDone = true;
+    // 若后端没发 done（异常断开），也要把气泡收尾
+    if (activeBubble) finalizeBubble(null, activeTools);
+    sendBtn.disabled = false;
+    refreshMemories();
+    refreshTraceList();
+  }
+});
+
+// ============ 语音输入（本地离线识别） ============
+const micBtn = $('#mic-btn');
+const ASR_TARGET_RATE = 16000;
+let micStream = null, micCtx = null, micNode = null, micSource = null, micMute = null;
+let pcmChunks = [], micRecording = false;
+
+// 内联 AudioWorklet 处理器（用 Blob 注入，保持单文件）
+const MIC_WORKLET_CODE = `
+class MicCapture extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch && ch.length) this.port.postMessage(ch.slice(0));
+    return true;
+  }
+}
+registerProcessor('mic-capture', MicCapture);
+`;
+
+function micSupported() {
+  return !!(navigator.mediaDevices && navigator.mediaDevices.getUserMedia &&
+            (window.AudioContext || window.webkitAudioContext));
+}
+
+// Float32 [-1,1] → Int16
+function floatToInt16(f32) {
+  const out = new Int16Array(f32.length);
+  for (let i = 0; i < f32.length; i++) {
+    const s = Math.max(-1, Math.min(1, f32[i]));
+    out[i] = s < 0 ? s * 0x8000 : s * 0x7FFF;
+  }
+  return out;
+}
+
+// 线性重采样到 16k（AudioContext 实际采样率不是 16k 时）
+function resampleTo16k(int16, srcRate) {
+  if (srcRate === ASR_TARGET_RATE) return int16;
+  const ratio = srcRate / ASR_TARGET_RATE;
+  const outLen = Math.floor(int16.length / ratio);
+  const out = new Int16Array(outLen);
+  for (let i = 0; i < outLen; i++) {
+    const pos = i * ratio;
+    const i0 = Math.floor(pos);
+    const i1 = Math.min(i0 + 1, int16.length - 1);
+    const frac = pos - i0;
+    out[i] = Math.round(int16[i0] * (1 - frac) + int16[i1] * frac);
+  }
+  return out;
+}
+
+async function micStart() {
+  if (micRecording) return;
+  if (!micSupported()) { showStage('当前浏览器不支持录音'); setTimeout(hideStage, 2000); return; }
+  try {
+    micStream = await navigator.mediaDevices.getUserMedia({
+      audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true },
+    });
+  } catch (e) {
+    showStage('未获得麦克风权限'); setTimeout(hideStage, 2000);
+    return;
+  }
+
+  const AC = window.AudioContext || window.webkitAudioContext;
+  try { micCtx = new AC({ sampleRate: ASR_TARGET_RATE }); }
+  catch (_) { micCtx = new AC(); }        // 部分浏览器不支持指定采样率
+  if (micCtx.state === 'suspended') { try { await micCtx.resume(); } catch (_) {} }
+
+  pcmChunks = [];
+  micSource = micCtx.createMediaStreamSource(micStream);
+  micMute = micCtx.createGain();
+  micMute.gain.value = 0;                 // 静音输出，避免回授
+
+  micNode = null;
+  if (micCtx.audioWorklet) {
+    try {
+      const blob = new Blob([MIC_WORKLET_CODE], { type: 'application/javascript' });
+      const url = URL.createObjectURL(blob);
+      await micCtx.audioWorklet.addModule(url);
+      URL.revokeObjectURL(url);
+      micNode = new AudioWorkletNode(micCtx, 'mic-capture');
+      micNode.port.onmessage = (ev) => { pcmChunks.push(floatToInt16(ev.data)); };
+    } catch (e) {
+      console.warn('AudioWorklet 不可用，回退 ScriptProcessor：', e);
+      micNode = null;
+    }
+  }
+  if (!micNode) {                          // 回退：ScriptProcessorNode（已废弃但兼容性好）
+    micNode = micCtx.createScriptProcessor(4096, 1, 1);
+    micNode.onaudioprocess = (ev) => { pcmChunks.push(floatToInt16(ev.inputBuffer.getChannelData(0))); };
+  }
+  micSource.connect(micNode);
+  micNode.connect(micMute);
+  micMute.connect(micCtx.destination);
+
+  micRecording = true;
+  micBtn.classList.add('recording');
+  micBtn.title = '点击结束录音';
+  showStage('正在聆听…');
+}
+
+async function micStop() {
+  if (!micRecording) return;
+  micRecording = false;
+  micBtn.classList.remove('recording');
+  micBtn.title = '点击开始/结束录音';
+
+  try { micNode && micNode.disconnect(); } catch (_) {}
+  try { micSource && micSource.disconnect(); } catch (_) {}
+  try { micMute && micMute.disconnect(); } catch (_) {}
+  try { micStream && micStream.getTracks().forEach(t => t.stop()); } catch (_) {}
+  const srcRate = micCtx ? micCtx.sampleRate : ASR_TARGET_RATE;
+  try { micCtx && micCtx.close(); } catch (_) {}
+  micNode = micSource = micMute = micStream = micCtx = null;
+
+  let total = 0;
+  for (const c of pcmChunks) total += c.length;
+  if (!total) { hideStage(); return; }
+  const merged = new Int16Array(total);
+  let off = 0;
+  for (const c of pcmChunks) { merged.set(c, off); off += c.length; }
+  pcmChunks = [];
+  const pcm16k = resampleTo16k(merged, srcRate);
+
+  showStage('正在识别…');
+  try {
+    // 语音识别必须走真实后端：用 _origFetch 绕过 Mock 拦截（file:// 双击打开时也能用）
+    const resp = await _origFetch(resolveUrl('/api/asr'), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/octet-stream', 'X-Subject': currentSubject() },
+      body: pcm16k.buffer,
+    });
+    const data = await resp.json().catch(() => ({}));
+    if (!resp.ok) throw new Error(data.error || ('HTTP ' + resp.status));
+    const text = (data.text || '').trim();
+    if (!text) { showStage('没听清，再说一次'); setTimeout(hideStage, 1500); return; }
+    // 回填输入框，不自动发送（由用户确认/修改后再发送）
+    $('#input').value = text;
+    $('#input').focus();
+    hideStage();
+  } catch (e) {
+    showStage('识别失败：' + e.message);
+    setTimeout(hideStage, 2500);
+  }
+}
+
+micBtn.addEventListener('click', () => { micRecording ? micStop() : micStart(); });
+
+// ============ 学科选择器 ============
+// 作用：① 语音识别时注入该学科专属热词，提升专业名词准确率；
+//       ② 发送对话时携带学科，触发学科思考框架（离线结构化 / 联网 LLM 提示）。
+const subjectSelect = $('#subject-select');
+const SUBJECT_FALLBACK = ['高等数学', '离散数学', '线性代数', '大学物理', '大学化学',
+  '思政', '军事理论', '微电子', '集成电路', '计算机', '大学英语', '物理实验'];
+
+function currentSubject() {
+  return subjectSelect ? (subjectSelect.value || '') : '';
+}
+
+function fillSubjects(list) {
+  if (!subjectSelect) return;
+  const saved = LS.get('nova:subject') || '';
+  subjectSelect.innerHTML = '<option value="">通用</option>';
+  for (const s of list) {
+    const opt = document.createElement('option');
+    opt.value = s; opt.textContent = s;
+    subjectSelect.appendChild(opt);
+  }
+  if (saved && list.includes(saved)) subjectSelect.value = saved;
+  subjectSelect.addEventListener('change', () => LS.set('nova:subject', subjectSelect.value));
+}
+
+async function subjectInit() {
+  if (!subjectSelect) return;
+  fillSubjects(SUBJECT_FALLBACK);   // 先渲染兜底列表，保证离线/双击直开也可用
+  if (IS_FILE && !FORCE_REAL) return;
+  try {
+    const r = await fetch('/api/subjects').then(r => r.json());
+    if (r && Array.isArray(r.subjects) && r.subjects.length) fillSubjects(r.subjects);
+  } catch (_) { /* 保持兜底列表 */ }
+}
+subjectInit();
+
+// 初始化：语音识别必须连真实后端，这里始终探测 API_BASE（用 _origFetch 绕过 Mock 拦截）。
+// 因此「双击 HTML（file://）+ 后端已启动」时，麦克风同样可用；后端没起则按钮置灰并说明原因。
+async function micInit() {
+  if (!micBtn) return;
+  if (!micSupported()) {
+    micBtn.disabled = true;
+    micBtn.title = '当前浏览器不支持录音（需 https 或 localhost 环境）';
+    return;
+  }
+  try {
+    const st = await _origFetch(resolveUrl('/api/asr/status')).then(r => r.json());
+    if (!st.ready) {
+      micBtn.disabled = true;
+      micBtn.title = '语音识别未就绪：' + (st.reason || '未知原因');
+      console.warn('[ASR] 未就绪：', st.reason);
+    } else {
+      micBtn.disabled = false;
+      micBtn.title = '点击开始录音（' + st.engine + ' / ' + st.model + '）';
+    }
+  } catch (e) {
+    micBtn.disabled = true;
+    micBtn.title = '无法连接后端 ' + API_BASE + '，请先启动 uvicorn 服务';
+    console.warn('[ASR] 无法连接后端：', API_BASE, e);
+  }
+}
+micInit();
+
+function parseAndDispatch(rawEvent) {
+  const lines = rawEvent.split(/\r?\n/);
+  let evtName = 'message', data = '';
+  for (const ln of lines) {
+    if (ln.startsWith('event:')) evtName = ln.substring(6).trim();
+    else if (ln.startsWith('data:')) data += ln.substring(5).trim();
+  }
+  if (typeof data === 'string' && data) {
+    try { data = JSON.parse(data); } catch (_) {}
+  }
+  handleStreamEvent(evtName, data);
+}
+
+// 极简 Markdown：粗体 / 行内代码 / 换行（够用就行，不引三方库）
+function renderMarkdown(s) {
+  let h = escape(s || '');
+  h = h.replace(/`([^`\n]+)`/g, '<code>$1</code>');
+  h = h.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>');
+  return h.replace(/\n/g, '<br>');
+}
+
+function handleStreamEvent(name, data) {
+  // [通话模式] 把流式事件同步给通话模块（驱动逐句 TTS / 收尾）
+  try { if (window.CallMode && CallMode.enabled) CallMode.onEvent(name, data); } catch (_) {}
+  switch (name) {
+    case 'stage': {
+      const map = {recalling: '正在回忆记忆', thinking: '正在思考', calling_tool: '调用工具', updating_state: '更新状态'};
+      showStage(map[data?.stage] || '处理中');
+      break;
+    }
+    case 'tool': {
+      // 工具调用过程直接显示在对话气泡里，不用再去 Trace 面板翻
+      if (data?.phase === 'start') addToolStep(data.name, data.args);
+      else finishToolStep(data.name, data.result, data.status);
+      break;
+    }
+    case 'delta': {
+      // 流式正文 → 打字机写进气泡
+      const bubble = activeBubble || openAgentBubble();
+      typeInto(bubble.querySelector('.content'), data?.text || '');
+      break;
+    }
+    case 'state':
+      if (data?.emotion) refreshEmotion(data.emotion);
+      break;
+    case 'done':
+      activeTools = data?.tool_results || activeTools;
+      // 以服务端 output 为准：流式中途若发生回落重推，这里统一覆盖修正（防重复/错乱）
+      if (activeBubble) {
+        const c = activeBubble.querySelector('.content');
+        const target = data?.output || '';
+        const cur = c.textContent + typer.buf;
+        typer.buf = '';
+        if (target && cur.trim() !== target.trim()) c.innerHTML = renderMarkdown(target);
+        else c.innerHTML = renderMarkdown(cur || target);
+      }
+      finalizeBubble(data?.emotion?.mood ?? (window.lastEmotion?.mood), data?.tool_results);
+      break;
+    case 'error':
+      if (activeBubble) activeBubble.querySelector('.content').textContent = '⚠️ ' + (data?.msg || '未知错误');
+      streamDone = true;
+      if (activeBubble) finalizeBubble(null, activeTools);
+      break;
+  }
+}
+
+$('#input').addEventListener('keydown', (e) => {
+  if (e.key === 'Enter' && !e.shiftKey) {
+    e.preventDefault();
+    $('#chat-form').dispatchEvent(new Event('submit'));
+  }
+});
+
+// 塔菲立绘交互（点击蹦一下 + 随机眨眼）：
+// 【修复 2026-10-01】#mascot 在 script 之后才被解析，旧代码同步 getElementById 拿到 null，
+// 导致眨眼/点击从来没有真正生效过（浮动/摇摆是纯 CSS 所以看不出来）。改为等 DOM 就绪再注册。
+function setupMascotInteractions() {
+  const mascot = document.getElementById('mascot');
+  const breatheBox = document.getElementById('mascot-breathe');
+  const micro = document.getElementById('mascot-micro');
+  if (mascot && micro) {
+    mascot.addEventListener('click', () => {
+      micro.classList.remove('bounce');
+      void micro.offsetWidth;   // 强制重置动画
+      micro.classList.add('bounce');
+      micro.addEventListener('animationend', () => micro.classList.remove('bounce'), { once: true });
+      // 顺手来个随机微动作，让「被戳」更生动
+      const acts = ['act-lookleft', 'act-lookright', 'act-stretch', 'act-tilt'];
+      const a = acts[Math.floor(Math.random() * acts.length)];
+      micro.classList.add(a);
+      setTimeout(() => micro.classList.remove(a), 900);
+    });
+  }
+  if (breatheBox) {
+    function blinkOnce() {
+      breatheBox.classList.add('blinking');
+      setTimeout(() => breatheBox.classList.remove('blinking'), 150);
+    }
+    function blinkLoop() {
+      const wait = 3500 + Math.random() * 3000;   // 3.5~6.5 秒
+      setTimeout(() => {
+        blinkOnce();
+        if (Math.random() < 0.25) {               // 25% 概率连眨两下
+          setTimeout(blinkOnce, 260);
+        }
+        blinkLoop();
+      }, wait);
+    }
+    blinkLoop();
+  }
+}
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', setupMascotInteractions);
+} else {
+  setupMascotInteractions();
+}
+
+/* ============================================================
+ * 立绘表现升级（2026-10-05）
+ * ------------------------------------------------------------
+ * 目标：消除「整块平移」的僵硬感，让角色更有生命感。
+ *   1) 3D 视差：跟随指针 / 陀螺仪做轻微倾斜；
+ *   2) 随机微动作：不定时插入「张望 / 伸展 / 歪头」小动作（非机械循环）；
+ *   3) 氛围粒子：从脚下缓慢升起的光点。
+ * 说明：素材仍是单张 PNG，未改动原画；仅叠加表现层。
+ * 想调手感：视差幅度见 rotateY/rotateX 系数，微动作频率见 tick 的 4500+5000。
+ * ============================================================ */
+(function () {
+  'use strict';
+  const reduce = window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+  const mascot = document.getElementById('mascot');
+  const tilt = document.getElementById('mascot-tilt');
+  const micro = document.getElementById('mascot-micro');
+  if (!mascot) return;
+
+  // ---- 1) 3D 视差 ----
+  if (tilt && !reduce) {
+    let tx = 0, ty = 0, cx = 0, cy = 0, moving = false;
+    const onMove = (nx, ny) => { tx = nx; ty = ny; if (!moving) { moving = true; loop(); } };
+    function loop() {
+      cx += (tx - cx) * 0.06;
+      cy += (ty - cy) * 0.06;
+      tilt.style.transform =
+        'rotateY(' + (cx * 7).toFixed(2) + 'deg) rotateX(' + (-cy * 5).toFixed(2) + 'deg)';
+      if (Math.abs(tx - cx) > 0.001 || Math.abs(ty - cy) > 0.001) requestAnimationFrame(loop);
+      else moving = false;
+    }
+    window.addEventListener('pointermove', (e) => {
+      onMove((e.clientX / window.innerWidth) * 2 - 1, (e.clientY / window.innerHeight) * 2 - 1);
+    }, { passive: true });
+    window.addEventListener('deviceorientation', (e) => {
+      if (e.gamma == null) return;
+      onMove(Math.max(-1, Math.min(1, e.gamma / 35)), Math.max(-1, Math.min(1, (e.beta - 45) / 35)));
+    });
+    window.addEventListener('pointerleave', () => onMove(0, 0));
+  }
+
+  // ---- 2) 随机微动作 ----
+  if (micro && !reduce) {
+    const acts = ['act-lookleft', 'act-lookright', 'act-stretch', 'act-tilt'];
+    (function tick() {
+      setTimeout(() => {
+        if (!micro.classList.contains('bounce')) {
+          const a = acts[Math.floor(Math.random() * acts.length)];
+          micro.classList.add(a);
+          setTimeout(() => micro.classList.remove(a), 1000 + Math.random() * 600);
+        }
+        tick();
+      }, 4500 + Math.random() * 5000);
+    })();
+  }
+
+  // ---- 3) 氛围粒子 ----
+  const host = document.getElementById('m-particles');
+  if (host && !reduce) {
+    function spawn() {
+      if (host.childElementCount >= 24) return;   // 上限，避免堆积
+      const s = 3 + Math.random() * 7;
+      const i = document.createElement('i');
+      i.style.left = (10 + Math.random() * 80) + '%';
+      i.style.width = s + 'px';
+      i.style.height = s + 'px';
+      i.style.animationDuration = (7 + Math.random() * 7) + 's';
+      host.appendChild(i);
+      i.addEventListener('animationend', () => i.remove());
+    }
+    for (let k = 0; k < 8; k++) setTimeout(spawn, k * 320);
+    setInterval(spawn, 900);
+  }
+})();
+/* ============================================================
+ * Nova · 通话模式（全双工语音对话）增量模块
+ * ------------------------------------------------------------
+ * 用法：点击输入栏 📞 按钮开启 / 关闭。开启后连续对话、免提免按。
+ * 链路：连续拾音 → 能量 VAD 断句 → 本地离线 ASR → 流式 LLM(SSE)
+ *        → 流式 TTS（逐句播报）→ 说话中可直接插话打断(barge-in)
+ * 依赖：与主脚本同作用域（appendMsg / openAgentBubble / finalizeBubble /
+ *        parseAndDispatch / floatToInt16 / resampleTo16k / resolveUrl /
+ *        _origFetch / currentSubject / activeBubble / activeTools / streamDone）
+ * ============================================================ */
+(function () {
+  'use strict';
+  if (window.CallMode) return;
+
+  const TARGET_RATE = 16000;          // ASR 目标采样率
+
+  // ---- VAD（能量阈值 + 双阈值滞回 + 静音挂起）参数 ----
+  const VAD = {
+    absFloor: 0.010,   // 绝对能量下限，避免静音时噪声底过低导致误触发
+    noiseK: 2.6,       // 判定阈值 = 噪声底 × 系数
+    openMs: 150,       // 连续有声 ≥ 该时长 → 判定「开口」
+    closeMs: 380,      // 连续静音 ≥ 该时长 → 判定「说完了」（700→450→380，逐步提速）
+    specMs: 150,       // 静音达此值 → 投机预识别（240→150，更早把识别耗时藏进等待）
+    bargeMs: 150,      // 说话中连续人声 ≥ 该时长 → 判定「打断」
+    maxMs: 20000,      // 单句上限，超时强制断句
+    prerollMs: 320,    // 开口前回补，避免吃掉第一个字
+    decay: 0.6,        // 未达阈值时的计数衰减
+    graceMs: 280,      // 每句开始播报后的宽限期（防扬声器自激）
+  };
+
+  // 内联 AudioWorklet：把每一帧麦克风音频原样抛回主线程
+  const WORKLET_CODE = `
+class NovaVadCapture extends AudioWorkletProcessor {
+  process(inputs) {
+    const ch = inputs[0] && inputs[0][0];
+    if (ch && ch.length) this.port.postMessage(ch.slice(0));
+    return true;
+  }
+}
+registerProcessor('nova-vad-capture', NovaVadCapture);
+`;
+
+  const S = {
+    enabled: false,
+    state: 'idle',              // idle | listening | recognizing | thinking | speaking
+    useBackendTts: false,       // 是否使用后端 TTS（edge-tts）
+    ttsVoiceName: null,         // 后端音色名
+    browserVoice: null,         // 浏览器音色对象
+    // 音频图
+    stream: null, ctx: null, node: null, src: null, sink: null,
+    srcRate: TARGET_RATE,
+    // VAD 累积
+    noiseFloor: 0.006,
+    voicedMs: 0, silenceMs: 0, uttMs: 0, inUtt: false, bargeMs: 0,
+    pcm: [], preroll: [], prerollMsAcc: 0,
+    // TTS 队列
+    ttsBuf: '', queue: [], speaking: false, curAudio: null, curUtt: null,
+    graceUntil: 0, streamEnded: true,
+    // 投机预识别
+    specGen: 0, spec: null,
+    // 流式识别通道（WebSocket）
+    ws: null, wsReady: false, useStream: false, wsPartial: '', wsFinal: null,
+    // 延迟分解（毫秒）与当前轮气泡
+    tEndSpeech: 0, tAsrDone: 0, tFirstChar: 0, tFirstVoiced: 0, turnBubble: null,
+    // 电平可视化
+    level: 0,
+  };
+
+  const $c = (s) => document.getElementById(s);
+
+  // 直连真实后端（通话依赖真实 ASR/LLM，绕过内置 Mock）
+  function afetch(path, opts) {
+    if (typeof resolveUrl === 'function' && typeof _origFetch === 'function') {
+      return _origFetch(resolveUrl(path), opts);
+    }
+    return fetch(path, opts);
+  }
+
+  // ================= 状态 / UI =================
+  function setStatus(text, cls) {
+    const bar = $c('call-bar');
+    if (bar) {
+      bar.classList.remove('listening', 'recognizing', 'thinking', 'speaking');
+      if (cls) bar.classList.add(cls);
+    }
+    const st = $c('call-status');
+    if (st) st.textContent = text;
+  }
+  function setState(s) {
+    S.state = s;
+    if (!S.enabled) return;
+    if (s === 'listening') setStatus('正在聆听…', 'listening');
+    else if (s === 'recognizing') setStatus('识别中…', 'recognizing');
+    else if (s === 'thinking') setStatus('Nova 思考中…', 'thinking');
+    else if (s === 'speaking') setStatus('Nova 说话中（可直接打断我）', 'speaking');
+  }
+  function showCallBar(on) {
+    const bar = $c('call-bar');
+    if (bar) bar.classList.toggle('show', !!on);
+  }
+
+  let levelTimer = null;
+  function startLevelLoop() {
+    stopLevelLoop();
+    levelTimer = setInterval(() => {
+      const el = $c('call-level-fill');
+      if (!el) return;
+      const pct = Math.min(100, Math.round((S.level / 0.22) * 100));
+      el.style.width = pct + '%';
+    }, 80);
+  }
+  function stopLevelLoop() {
+    if (levelTimer) { clearInterval(levelTimer); levelTimer = null; }
+  }
+
+  // ================= VAD =================
+  function rmsOf(f32) {
+    let s = 0;
+    for (let i = 0; i < f32.length; i++) s += f32[i] * f32[i];
+    return Math.sqrt(s / f32.length);
+  }
+  function pushPreroll(i16, ms) {
+    S.preroll.push(i16);
+    S.prerollMsAcc += ms;
+    while (S.prerollMsAcc > VAD.prerollMs && S.preroll.length > 1) {
+      S.prerollMsAcc -= (S.preroll[0].length / S.srcRate) * 1000;
+      S.preroll.shift();
+    }
+  }
+  function resetUtt() {
+    S.pcm = []; S.uttMs = 0; S.silenceMs = 0;
+    S.voicedMs = 0; S.bargeMs = 0; S.inUtt = false;
+  }
+  function openUtt(fromBarge) {
+    S.inUtt = true;
+    S.pcm = S.preroll.slice();               // 回补开口前的音频
+    S.uttMs = VAD.prerollMs;
+    S.silenceMs = 0;
+    S.bargeMs = 0;
+    S.voicedMs = fromBarge ? VAD.openMs : S.voicedMs;
+    S.wsPartial = ''; S.wsFinal = null;
+    if (S.useStream && S.wsReady) {
+      wsSendText('reset');                   // 开新一句：重建识别流
+      for (const c of S.pcm) wsSendPcm(c);   // 回补的预滚也送进流式通道，避免丢字
+    }
+    setState('listening');
+  }
+
+  function onFrame(f32) {
+    if (!S.enabled || !f32 || !f32.length) return;
+    const rate = S.srcRate || TARGET_RATE;
+    const ms = (f32.length / rate) * 1000;
+    const rms = rmsOf(f32);
+    S.level = rms;
+    const spoke = rms > Math.max(VAD.absFloor, S.noiseFloor * VAD.noiseK);
+    const i16 = floatToInt16(f32);
+
+    if (!S.inUtt) {
+      if (!spoke) S.noiseFloor = Math.max(0.003, S.noiseFloor * 0.95 + rms * 0.05);
+      pushPreroll(i16, ms);
+
+      if (S.state === 'speaking') {
+        // 说话中：只监测打断
+        if (performance.now() < S.graceUntil) { S.bargeMs = 0; return; }
+        if (spoke) { S.bargeMs += ms; if (S.bargeMs >= VAD.bargeMs) doBarge(); }
+        else S.bargeMs = Math.max(0, S.bargeMs - ms * VAD.decay);
+        return;
+      }
+      if (S.state === 'listening') {
+        if (spoke) { S.voicedMs += ms; if (S.voicedMs >= VAD.openMs) openUtt(false); }
+        else S.voicedMs = Math.max(0, S.voicedMs - ms * VAD.decay);
+      }
+      return;
+    }
+
+    // 处于一句话中：累积，静音/超时断句
+    S.pcm.push(i16);
+    S.uttMs += ms;
+    if (S.useStream && S.wsReady) wsSendPcm(i16);   // 边说边送，服务端实时出字
+    if (spoke) {
+      S.silenceMs = 0;
+      if (S.spec) { S.specGen++; S.spec = null; }   // 用户复说 → 作废投机结果
+    } else {
+      S.silenceMs += ms;
+      // 静音刚过 specMs：并行发起一次投机识别（流式通道下无需投机）
+      if (!S.useStream && S.state === 'listening' && S.silenceMs >= VAD.specMs && S.silenceMs < VAD.specMs + ms) {
+        speculate();
+      }
+    }
+    if (S.state === 'listening' && (S.silenceMs >= VAD.closeMs || S.uttMs >= VAD.maxMs)) {
+      closeUtt();
+    }
+  }
+
+  // 投机预识别：不改状态，只按当前缓冲发一次 ASR（结果待提交时复用）
+  function buildPcm() {
+    let total = 0;
+    for (const c of S.pcm) total += c.length;
+    const merged = new Int16Array(total);
+    let off = 0;
+    for (const c of S.pcm) { merged.set(c, off); off += c.length; }
+    return resampleTo16k(merged, S.srcRate);
+  }
+  function speculate() {
+    if (S.spec && S.spec.gen === S.specGen) return;      // 已有在飞
+    const pcm = buildPcm();
+    if (pcm.length < S.srcRate * 0.25) return;
+    const gen = S.specGen;
+    const entry = {
+      gen: gen,
+      value: null,      // 已就绪的投机结果：端点处可直接取用，实现「零等待」
+      promise: afetch('/api/asr', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/octet-stream',
+          'X-Subject': (typeof currentSubject === 'function' ? currentSubject() : ''),
+        },
+        body: pcm.buffer,
+      }).then((r) => r.json()).catch(() => null),
+    };
+    entry.promise.then((v) => { if (S.spec === entry) entry.value = v; });
+    S.spec = entry;
+  }
+
+  function closeUtt() {
+    S.inUtt = false;
+    const chunks = S.pcm;
+    const msAcc = S.uttMs;
+    resetUtt();
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    if (msAcc < 250 || total < S.srcRate * 0.25) {   // 太短 → 视为噪声，忽略
+      setState('listening');
+      return;
+    }
+    S.tEndSpeech = performance.now();
+    const spec = (S.spec && S.spec.gen === S.specGen) ? S.spec : null;
+    S.spec = null;
+    if (S.useStream && S.wsReady) { streamFinalize(chunks); return; }
+    recognize(chunks, spec);
+  }
+
+  // 流式收尾：端点处文本通常已就绪 → 几乎零等待；超时则回退整段 HTTP 识别
+  function streamFinalize(chunks) {
+    setState('recognizing');
+    const finish = (text) => {
+      if (!S.enabled) return;
+      S.tAsrDone = performance.now();
+      const t = (text || '').trim();
+      if (!t) { setState('listening'); return; }
+      onUserText(t);
+    };
+    S.wsFinal = finish;
+    wsSendText('finalize');
+    setTimeout(() => {
+      if (S.wsFinal === finish) {          // 流式通道没按时回包 → 永久回退整段识别
+        S.wsFinal = null;
+        closeWs();
+        recognize(chunks, null);
+      }
+    }, 900);
+  }
+
+  async function recognize(chunks, spec) {
+    setState('recognizing');
+    let total = 0;
+    for (const c of chunks) total += c.length;
+    const merged = new Int16Array(total);
+    let off = 0;
+    for (const c of chunks) { merged.set(c, off); off += c.length; }
+    const pcm16k = resampleTo16k(merged, S.srcRate);
+    try {
+      let data = null;
+      if (spec && spec.value) {
+        data = spec.value;                 // 投机结果已就绪 → 立即采用，零等待（管线前置）
+      } else if (spec) {
+        // 仍在飞：等它回来（上限 1000ms）即可复用；超时才回退到完整请求，
+        // 避免「等 800ms 再重发一次完整请求」造成的双倍耗时。
+        const r = await Promise.race([
+          spec.promise,
+          new Promise((res) => setTimeout(() => res('__timeout__'), 1000)),
+        ]);
+        if (r && r !== '__timeout__') data = r;
+      }
+      if (!data) {
+        const resp = await afetch('/api/asr', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/octet-stream',
+            'X-Subject': (typeof currentSubject === 'function' ? currentSubject() : ''),
+          },
+          body: pcm16k.buffer,
+        });
+        const j = await resp.json().catch(() => ({}));
+        if (!resp.ok) throw new Error(j.error || ('HTTP ' + resp.status));
+        data = j;
+      }
+      if (!S.enabled) return;
+      const text = ((data && data.text) || '').trim();
+      S.tAsrDone = performance.now();
+      if (!text) { setState('listening'); return; }
+      onUserText(text);
+    } catch (e) {
+      if (!S.enabled) return;
+      setStatus('识别失败：' + e.message, 'recognizing');
+      setTimeout(() => { if (S.enabled && S.state === 'recognizing') setState('listening'); }, 1200);
+    }
+  }
+
+  // ================= 对话轮次 =================
+  function onUserText(text) {
+    appendMsg('user', text);
+    startTurn(text);
+  }
+
+  async function startTurn(text) {
+    S.streamEnded = false;
+    S.ttsBuf = '';
+    setState('thinking');
+    if (!activeBubble) openAgentBubble();
+    S.turnBubble = activeBubble;
+    streamDone = false;
+    try {
+      const resp = await afetch('/chat/stream', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, subject: (typeof currentSubject === 'function' ? currentSubject() : '') }),
+      });
+      const reader = resp.body.getReader();
+      const dec = new TextDecoder();
+      let buf = '';
+      while (true) {
+        const { done, value } = await reader.read();
+        if (done) break;
+        buf += dec.decode(value, { stream: true });
+        const evs = buf.split(/\r?\n\r?\n/);
+        buf = evs.pop();
+        for (const ev of evs) parseAndDispatch(ev);
+      }
+      if (buf.trim()) parseAndDispatch(buf);
+    } catch (e) {
+      if (activeBubble) activeBubble.querySelector('.content').textContent = '⚠️ 出错了：' + e.message;
+      endTurn();
+    } finally {
+      hideStage();
+      streamDone = true;
+      if (activeBubble) finalizeBubble(null, activeTools);
+      if (typeof refreshMemories === 'function') refreshMemories();
+      if (typeof refreshTraceList === 'function') refreshTraceList();
+    }
+  }
+
+  // 由主脚本 handleStreamEvent 在收到事件时回调
+  function onEvent(name, data) {
+    if (!S.enabled) return;
+    if (name === 'delta') {
+      if (!S.tFirstChar) S.tFirstChar = performance.now();
+      feedTts(data && data.text ? data.text : '');
+    } else if (name === 'done') {
+      S.streamEnded = true;
+      if (S.ttsBuf.trim()) { enqueue(stripForSpeech(S.ttsBuf)); S.ttsBuf = ''; }
+      if (!S.speaking && !S.queue.length) endTurn();
+    } else if (name === 'error') {
+      S.streamEnded = true;
+      if (!S.speaking && !S.queue.length) endTurn();
+    }
+  }
+
+  function endTurn() {
+    if (!S.enabled) return;
+    showLatency();
+    resetUtt();
+    setState('listening');
+  }
+
+  // 延迟分解：把本轮"识别 / 首字 / 出声"耗时挂到气泡下方
+  function resetLat() { S.tEndSpeech = S.tAsrDone = S.tFirstChar = S.tFirstVoiced = 0; }
+  function showLatency() {
+    if (!S.tEndSpeech || !S.tFirstVoiced) { resetLat(); return; }
+    const fmt = (x) => (x / 1000).toFixed(2) + 's';
+    const asr = S.tAsrDone ? (S.tAsrDone - S.tEndSpeech) : 0;
+    const llm = S.tFirstChar ? (S.tFirstChar - (S.tAsrDone || S.tEndSpeech)) : 0;
+    const tts = S.tFirstVoiced - (S.tFirstChar || S.tAsrDone || S.tEndSpeech);
+    const total = S.tFirstVoiced - S.tEndSpeech;
+    const line = '⏱ 识别 ' + fmt(asr) + ' · 首字 ' + fmt(llm) + ' · 出声 ' + fmt(tts) + ' ＝ ' + fmt(total);
+    if (S.turnBubble) {
+      const d = document.createElement('div');
+      d.style.cssText = 'margin-top:6px;font-size:12px;color:var(--text-faint)';
+      d.textContent = line;
+      S.turnBubble.appendChild(d);
+      if (typeof scrollToBottom === 'function') scrollToBottom(true);
+    }
+    console.log('[通话延迟]', line);
+    resetLat();
+  }
+
+  // ================= 流式 TTS =================
+  function feedTts(chunk) {
+    S.ttsBuf += (chunk || '');
+    let cut;
+    while ((cut = takeSentence(S.ttsBuf))) {
+      S.ttsBuf = cut.rest;
+      const s = stripForSpeech(cut.sentence);
+      if (s) enqueue(s);
+    }
+  }
+  // 逐句抽取：命中句末标点即切；长句超过 30 字允许在逗号处切
+  function takeSentence(buf) {
+    for (let i = 0; i < buf.length; i++) {
+      const ch = buf[i];
+      if (i >= 1 && (ch === '。' || ch === '！' || ch === '？' ||
+                     ch === '!' || ch === '?' || ch === '；' || ch === ';' || ch === '\n')) {
+        return { sentence: buf.slice(0, i + 1), rest: buf.slice(i + 1) };
+      }
+      if (i >= 30 && (ch === '，' || ch === ',')) {
+        return { sentence: buf.slice(0, i + 1), rest: buf.slice(i + 1) };
+      }
+    }
+    return null;
+  }
+  // 去掉 Markdown / HTML 标记，只留可朗读文本
+  function stripForSpeech(s) {
+    return (s || '')
+      .replace(/[*\x60#>~]/g, '')
+      .replace(/\[([^\]]*)\]\([^)]*\)/g, '$1')
+      .replace(/<[^>]*>/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+  }
+  function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+  // 情绪 → 韵律：语速随 energy 升、随 stress 降；音调随 mood 升
+  function prosody() {
+    const e = window.lastEmotion || { mood: 0.6, energy: 0.65, stress: 0.2 };
+    return {
+      rate:  clamp(0.92 + e.energy * 0.22 - e.stress * 0.12, 0.82, 1.18),
+      pitch: clamp(0.90 + e.mood * 0.26, 0.80, 1.22),
+    };
+  }
+  function enqueue(text) {
+    if (!text) return;
+    S.queue.push(text);
+    if (!S.speaking) playNext();
+  }
+  function playNext() {
+    if (!S.enabled) { S.speaking = false; return; }
+    if (!S.queue.length) {
+      S.speaking = false;
+      if (S.streamEnded) endTurn();
+      return;
+    }
+    S.speaking = true;
+    setState('speaking');
+    S.graceUntil = performance.now() + VAD.graceMs;   // 给扬声器一点静默期，避免自激
+    const text = S.queue.shift();
+    if (!S.tFirstVoiced) S.tFirstVoiced = performance.now();
+    if (S.useBackendTts) playBackend(text); else playBrowser(text);
+  }
+  function playBrowser(text) {
+    const synth = window.speechSynthesis;
+    if (!synth) { playNext(); return; }
+    const pr = prosody();
+    const u = new SpeechSynthesisUtterance(text);
+    u.lang = 'zh-CN'; u.rate = pr.rate; u.pitch = pr.pitch; u.volume = 1.0;
+    if (S.browserVoice) u.voice = S.browserVoice;
+    u.onend = () => playNext();
+    u.onerror = () => playNext();
+    S.curUtt = u;
+    try { synth.speak(u); } catch (e) { playNext(); }
+  }
+  function playBackend(text) {
+    afetch('/api/tts', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ text: text, voice: S.ttsVoiceName }),
+    }).then((r) => {
+      if (!r.ok) throw new Error('tts ' + r.status);
+      return r.blob();
+    }).then((blob) => {
+      const url = URL.createObjectURL(blob);
+      const a = new Audio(url);
+      S.curAudio = a;
+      a.onended = () => { URL.revokeObjectURL(url); S.curAudio = null; playNext(); };
+      a.onerror = () => { URL.revokeObjectURL(url); S.curAudio = null; S.useBackendTts = false; playBrowser(text); };
+      return a.play();
+    }).catch(() => {
+      S.useBackendTts = false;   // 后端不可用/被自动播放策略拦截 → 回退浏览器合成
+      playBrowser(text);
+    });
+  }
+
+  // ================= 打断（barge-in） =================
+  function doBarge() {
+    if (!S.enabled) return;
+    try { if (S.curAudio) { S.curAudio.pause(); S.curAudio = null; } } catch (e) { /* ignore */ }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    S.curUtt = null;
+    S.queue = [];
+    S.ttsBuf = '';
+    S.speaking = false;
+    S.spec = null; S.specGen++;              // 作废可能残留的投机请求
+    // 用预滚缓冲立刻起一句新的聆听，不丢用户刚说出的字
+    openUtt(true);
+    S.silenceMs = 0;
+    setStatus('聆听中…（已打断）', 'listening');
+    // 同步把正在流式的气泡收尾，避免 UI 停在「说话中」
+    if (typeof streamDone !== 'undefined') streamDone = true;
+  }
+
+  // ================= 启停 =================
+  async function probeTts() {
+    try {
+      const st = await afetch('/api/tts/status').then((r) => r.json());
+      S.useBackendTts = !!st.ready;
+      S.ttsVoiceName = st.voice || null;
+    } catch (e) {
+      S.useBackendTts = false;
+    }
+  }
+  function pickBrowserVoice() {
+    if (!window.speechSynthesis) return;
+    const all = window.speechSynthesis.getVoices() || [];
+    S.browserVoice = all.find((v) => /zh[-_]CN/i.test(v.lang)) ||
+                     all.find((v) => /^zh/i.test(v.lang)) || null;
+  }
+  if (window.speechSynthesis) {
+    window.speechSynthesis.onvoiceschanged = () => pickBrowserVoice();
+  }
+
+  // 用一次"静音播放"把本页标记为已激活，解锁后续自动播放（防打断后无声）
+  function unlockAudio() {
+    try {
+      if (S.ctx) {
+        const b = S.ctx.createBuffer(1, 1, 22050);
+        const s = S.ctx.createBufferSource();
+        s.buffer = b; s.connect(S.ctx.destination); s.start(0);
+      }
+    } catch (e) { /* ignore */ }
+    try {
+      const a = new Audio('data:audio/wav;base64,UklGRiQAAABXQVZFZm10IBAAAAABAAEAESsAABErAAABAAgAZGF0YQAAAAA=');
+      a.volume = 0; a.play().catch(() => {});
+    } catch (e) { /* ignore */ }
+  }
+
+  // ================= 流式识别通道（WebSocket，中期档） =================
+  function wsUrl(path) {
+    const u = (typeof resolveUrl === 'function') ? resolveUrl(path) : path;
+    return u.replace(/^http:/i, 'ws:').replace(/^https:/i, 'wss:');
+  }
+  function openWs() {
+    if (S.ws) return;
+    let ws;
+    try { ws = new WebSocket(wsUrl('/ws/asr')); }
+    catch (e) { S.useStream = false; return; }
+    ws.binaryType = 'arraybuffer';
+    ws.onopen = () => { S.wsReady = true; S.useStream = true; };
+    ws.onmessage = (ev) => onWsMessage(ev.data);
+    ws.onerror = () => { S.wsReady = false; S.useStream = false; };
+    ws.onclose = () => { S.wsReady = false; S.useStream = false; S.ws = null; };
+    S.ws = ws;
+  }
+  function closeWs() {
+    const ws = S.ws;
+    S.ws = null; S.wsReady = false; S.useStream = false; S.wsPartial = ''; S.wsFinal = null;
+    if (ws) { try { ws.onclose = null; ws.close(); } catch (e) { /* ignore */ } }
+  }
+  function wsSendText(t) { try { if (S.ws && S.wsReady) S.ws.send(t); } catch (e) { /* ignore */ } }
+  function wsSendPcm(i16) {
+    if (!S.ws || !S.wsReady || !i16 || !i16.length) return;
+    try { S.ws.send(resampleTo16k(i16, S.srcRate).buffer); } catch (e) { /* ignore */ }
+  }
+  function onWsMessage(data) {
+    let m = null;
+    try { m = JSON.parse(data); } catch (e) { return; }
+    if (!m) return;
+    if (m.type === 'partial') {
+      S.wsPartial = m.text || '';
+      if (S.enabled && S.state === 'listening') setStatus('聆听中… ' + S.wsPartial, 'listening');
+    } else if (m.type === 'final') {
+      const cb = S.wsFinal; S.wsFinal = null;
+      if (cb) cb(m.text || '');
+    } else if (m.type === 'error') {
+      S.useStream = false;
+    }
+  }
+
+  async function start() {
+    if (S.enabled) return;
+    if (typeof micSupported === 'function' && !micSupported()) {
+      alert('当前浏览器不支持录音（需 https 或 localhost 环境）');
+      return;
+    }
+    // 通话依赖真实后端：整段识别或流式识别，任一就绪即可
+    let asrSt = null, streamSt = null;
+    try {
+      asrSt = await afetch('/api/asr/status').then((r) => r.json()).catch(() => null);
+      streamSt = await afetch('/api/stream_asr/status').then((r) => r.json()).catch(() => null);
+    } catch (e) {
+      alert('无法连接后端：' + e.message +
+            '\n通话功能需要真实后端，请用 http://127.0.0.1:8000 访问本页。');
+      return;
+    }
+    if (!(asrSt && asrSt.ready) && !(streamSt && streamSt.ready)) {
+      alert('语音识别未就绪：' +
+            ((asrSt && asrSt.reason) || (streamSt && streamSt.reason) || '未知原因') +
+            '\n请先启动后端（uvicorn app:app --port 8000）。');
+      return;
+    }
+    await probeTts();
+    pickBrowserVoice();
+
+    // 麦克风（开回声消除，抑制扬声器外放被自己听到）
+    try {
+      S.stream = await navigator.mediaDevices.getUserMedia({
+        audio: { channelCount: 1, echoCancellation: true, noiseSuppression: true, autoGainControl: true },
+      });
+    } catch (e) {
+      alert('未获得麦克风权限');
+      return;
+    }
+    const AC = window.AudioContext || window.webkitAudioContext;
+    try { S.ctx = new AC({ sampleRate: TARGET_RATE }); }
+    catch (_) { S.ctx = new AC(); }
+    if (S.ctx.state === 'suspended') { try { await S.ctx.resume(); } catch (_) { /* ignore */ } }
+    S.srcRate = S.ctx.sampleRate || TARGET_RATE;
+
+    S.src = S.ctx.createMediaStreamSource(S.stream);
+    S.sink = S.ctx.createGain();
+    S.sink.gain.value = 0;                 // 静音输出，避免回授
+
+    S.node = null;
+    if (S.ctx.audioWorklet) {
+      try {
+        const blob = new Blob([WORKLET_CODE], { type: 'application/javascript' });
+        const url = URL.createObjectURL(blob);
+        await S.ctx.audioWorklet.addModule(url);
+        URL.revokeObjectURL(url);
+        S.node = new AudioWorkletNode(S.ctx, 'nova-vad-capture');
+        S.node.port.onmessage = (ev) => onFrame(ev.data);
+      } catch (e) {
+        console.warn('AudioWorklet 不可用，回退 ScriptProcessor：', e);
+        S.node = null;
+      }
+    }
+    if (!S.node) {
+      S.node = S.ctx.createScriptProcessor(2048, 1, 1);
+      S.node.onaudioprocess = (ev) => onFrame(ev.inputBuffer.getChannelData(0).slice(0));
+    }
+    S.src.connect(S.node);
+    S.node.connect(S.sink);
+    S.sink.connect(S.ctx.destination);
+
+    unlockAudio();                         // 消除后续"打断后无声"的自动播放拦截
+    openWs();                              // 中期档：开启流式识别通道（连不上则自动用整段识别）
+    S.enabled = true;
+    S.noiseFloor = 0.006;
+    resetUtt();
+    S.preroll = []; S.prerollMsAcc = 0;
+    S.ttsBuf = ''; S.queue = []; S.speaking = false; S.streamEnded = true;
+    S.specGen = 0; S.spec = null; resetLat();
+
+    showCallBar(true);
+    setState('listening');
+    const b = $c('call-btn');
+    if (b) { b.classList.add('active'); b.title = '结束通话'; }
+    if (typeof micBtn !== 'undefined' && micBtn) { micBtn.disabled = true; micBtn.title = '通话模式进行中…'; }
+    startLevelLoop();
+  }
+
+  function stop() {
+    if (!S.enabled && S.state === 'idle') return;
+    S.enabled = false;
+    S.state = 'idle';
+    try { if (S.curAudio) S.curAudio.pause(); } catch (e) { /* ignore */ }
+    try { if (window.speechSynthesis) window.speechSynthesis.cancel(); } catch (e) { /* ignore */ }
+    S.curAudio = null; S.curUtt = null;
+    S.queue = []; S.ttsBuf = ''; S.speaking = false;
+    S.spec = null; S.specGen++; resetLat();
+    closeWs();
+
+    try { S.node && S.node.disconnect(); } catch (e) { /* ignore */ }
+    try { S.src && S.src.disconnect(); } catch (e) { /* ignore */ }
+    try { S.sink && S.sink.disconnect(); } catch (e) { /* ignore */ }
+    try { S.stream && S.stream.getTracks().forEach((t) => t.stop()); } catch (e) { /* ignore */ }
+    try { S.ctx && S.ctx.close(); } catch (e) { /* ignore */ }
+    S.node = S.src = S.sink = S.stream = S.ctx = null;
+
+    stopLevelLoop();
+    showCallBar(false);
+    const b = $c('call-btn');
+    if (b) { b.classList.remove('active'); b.title = '通话模式：连续对话，免提免按'; }
+    if (typeof micInit === 'function') micInit();
+  }
+
+  function toggle() { if (S.enabled) stop(); else start(); }
+
+  // ================= 绑定 =================
+  const callBtn = $c('call-btn');
+  if (callBtn) callBtn.addEventListener('click', toggle);
+  const hangup = $c('call-hangup');
+  if (hangup) hangup.addEventListener('click', stop);
+
+  window.CallMode = {
+    get enabled() { return S.enabled; },
+    get state() { return S.state; },
+    onEvent: onEvent,
+    start: start,
+    stop: stop,
+    toggle: toggle,
+  };
+})();
+
+</script>
+
+<!-- 右下角塔菲立绘（视差>微动作>轻摇>呼吸 多层嵌套；内部双层立绘做交叉溶解转场） -->
+<div id="mascot" title="点我一下~">
+  <div class="m-aura"></div>
+  <div class="m-particles" id="m-particles"></div>
+  <div class="m-groundshadow"></div>
+  <div class="mascot-persp"><div class="mascot-tilt" id="mascot-tilt">
+    <div class="mascot-micro" id="mascot-micro">
+      <div class="mascot-sway"><div class="mascot-breathe" id="mascot-breathe">
+        <div class="m-layer" id="m-layer-a" style="opacity:1">
+          <img src="/taffy.png" alt="塔菲" draggable="false">
+          <div class="eyelid eye-left"></div>
+          <div class="eyelid eye-right"></div>
+          <div class="m-fx"></div>
+        </div>
+        <div class="m-layer" id="m-layer-b">
+          <img alt="塔菲" draggable="false">
+          <div class="eyelid eye-left"></div>
+          <div class="eyelid eye-right"></div>
+          <div class="m-fx"></div>
+        </div>
+        <div class="m-sparks" id="m-sparks"></div>
+      </div></div>
+    </div>
+  </div></div>
+</div>
+</body>
+</html>

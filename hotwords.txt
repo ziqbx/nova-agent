@@ -1,0 +1,29 @@
+# 专业词表 · 每行一个词，# 开头为注释
+# 这些词会拼成提示词注入识别引擎（initial_prompt），提升专有名词的识别准确率。
+# 建议只放「经常说、又容易被听错」的词；总长控制在 200 字符以内效果最好。
+
+# —— 技术栈 ——
+Kubernetes
+Docker
+Redis
+MySQL
+PostgreSQL
+Nginx
+FastAPI
+Python
+JavaScript
+TypeScript
+
+# —— AI / 数据 ——
+Transformer
+向量数据库
+大语言模型
+微调
+提示词
+嵌入
+
+# —— 架构 ——
+微服务
+中间件
+负载均衡
+消息队列
