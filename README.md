@@ -122,7 +122,13 @@ python -m pip install -r requirements-stream-asr.txt
 python -m pip install -r requirements-tts.txt
 ```
 
-本地流式识别需要 `models/sherpa-streaming-zipformer-zh-14M/` 下的 encoder、decoder、joiner 和 tokens 文件。缺少模型时将自动回退，仓库是否已经同步这些模型文件请检查对应目录。
+本地流式识别需要 `models/sherpa-streaming-zipformer-zh-14M/` 下的 encoder、decoder、joiner 和 tokens 文件。为适应上传接口的大小限制，encoder 权重无损拆为两个 `.part01` / `.part02` 文件。克隆仓库后，首次启用流式识别前执行：
+
+```bash
+python restore_model.py
+```
+
+脚本将两部分按顺序合并，并校验原始 ONNX 文件的 SHA-256；不会覆盖不同内容的现有模型。若模型不完整，应用仍可回退到 HTTP 整段识别。
 
 在浏览器通过 localhost 访问，点击通话按钮并授予麦克风权限；无需直接打开 `index.html`。建议佩戴耳机，减少外放回声对语音打断的影响。
 
